@@ -418,7 +418,7 @@ public class MicrophoneHandler {
                     if (decoded != null && decoded.length > 0) {
                         logCachedAudioState("BACKGROUND_DECODE_OK", mode, path, decoded);
                     } else {
-                        XposedBridge.log("【VCAM】Audio background load failed; original microphone remains active: " + path);
+                        XposedBridge.log("【VCAM】Audio background load failed; replacement output remains silent: " + path);
                     }
                 } catch (Throwable t) {
                     XposedBridge.log("【VCAM】Audio background loader failed safely: " + t);
@@ -603,12 +603,42 @@ public class MicrophoneHandler {
 
             int outputFrames = Math.max(1, (int) (((long) frames * 16000L) / sampleRate));
             byte[] output = new byte[outputFrames * 2];
+
+            // A linear interpolator aliases high-frequency content when reducing 44.1/48 kHz
+            // audio to WebRTC's 16 kHz input. Use a windowed-sinc low-pass resampler instead.
+            // The cutoff tracks the Nyquist limit of the destination rate; the Hann window
+            // limits ringing while preserving substantially more detail than simple averaging.
+            double rateRatio = Math.min(1.0, 16000.0 / sampleRate);
+            double cutoff = 0.5 * rateRatio * 0.96; // cycles per input sample
+            int radius = Math.min(96, Math.max(24,
+                    (int) Math.ceil(24.0 / rateRatio)));
+
             for (int i = 0; i < outputFrames; i++) {
                 double sourcePosition = ((double) i * sampleRate) / 16000.0;
-                int left = Math.min(frames - 1, (int) sourcePosition);
-                int right = Math.min(frames - 1, left + 1);
-                double fraction = sourcePosition - left;
-                int sample = (int) Math.round(mono[left] * (1.0 - fraction) + mono[right] * fraction);
+                int center = (int) Math.floor(sourcePosition);
+                double weightedSum = 0.0;
+                double weightTotal = 0.0;
+
+                for (int tap = center - radius + 1; tap <= center + radius; tap++) {
+                    double distance = sourcePosition - tap;
+                    double absDistance = Math.abs(distance);
+                    if (absDistance >= radius) continue;
+
+                    double window = 0.5 + 0.5 * Math.cos(Math.PI * distance / radius);
+                    double scaledDistance = 2.0 * cutoff * distance;
+                    double sinc = Math.abs(scaledDistance) < 1.0e-9
+                            ? 1.0
+                            : Math.sin(Math.PI * scaledDistance) / (Math.PI * scaledDistance);
+                    double weight = (2.0 * cutoff) * sinc * window;
+
+                    // Clamp at the edges to avoid introducing artificial zero-padding dips.
+                    int sourceIndex = Math.max(0, Math.min(frames - 1, tap));
+                    weightedSum += mono[sourceIndex] * weight;
+                    weightTotal += weight;
+                }
+
+                int sample = weightTotal != 0.0
+                        ? (int) Math.round(weightedSum / weightTotal) : mono[center];
                 sample = Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, sample));
                 output[i * 2] = (byte) (sample & 0xFF);
                 output[i * 2 + 1] = (byte) ((sample >> 8) & 0xFF);
