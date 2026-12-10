@@ -37,100 +37,136 @@ public class MicrophoneHandler {
 
     // ======================== AudioRecord.read ========================
     private static void hookAudioRecordRead(final XC_LoadPackage.LoadPackageParam lpparam) {
+        int installed = 0;
+
+        // AudioRecord.read(byte[], int, int) — chữ ký chuẩn.
         try {
             XposedHelpers.findAndHookMethod(AudioRecord.class, "read",
-                    byte[].class, int.class, int.class, new XC_MethodHook() {
-                @Override
-                protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                    if (!HookGuards.getConfig().getBoolean(ConfigManager.KEY_ENABLE_MIC_HOOK, false)) return;
-                    String mode = HookGuards.getConfig().getString(ConfigManager.KEY_MIC_HOOK_MODE, ConfigManager.MIC_MODE_MUTE);
-                    byte[] buffer = (byte[]) param.args[0];
-                    int offset = (int) param.args[1];
-                    int size = (int) param.args[2];
+                    byte[].class, int.class, int.class, createByteArrayReadHook());
+            installed++;
+        } catch (NoSuchMethodError e) {
+            XposedBridge.log("【VCAM】Bỏ qua AudioRecord.read(byte[], int, int): " + e);
+        } catch (Throwable t) {
+            XposedBridge.log("【VCAM】Không thể hook AudioRecord.read(byte[], int, int), bỏ qua: " + t);
+        }
 
+        // API 23+: read(byte[], int, int, int). Không có trên Android cũ thì bỏ qua.
+        try {
+            XposedHelpers.findAndHookMethod(AudioRecord.class, "read",
+                    byte[].class, int.class, int.class, int.class, createByteArrayReadHook());
+            installed++;
+        } catch (NoSuchMethodError e) {
+            XposedBridge.log("【VCAM】AudioRecord.read(byte[], int, int, int) không khả dụng, bỏ qua");
+        } catch (Throwable t) {
+            XposedBridge.log("【VCAM】Không thể hook AudioRecord.read(byte[], int, int, int), bỏ qua: " + t);
+        }
+
+        // AudioRecord.read(short[], int, int).
+        try {
+            XposedHelpers.findAndHookMethod(AudioRecord.class, "read",
+                    short[].class, int.class, int.class, createShortArrayReadHook());
+            installed++;
+        } catch (NoSuchMethodError e) {
+            XposedBridge.log("【VCAM】Bỏ qua AudioRecord.read(short[], int, int): " + e);
+        } catch (Throwable t) {
+            XposedBridge.log("【VCAM】Không thể hook AudioRecord.read(short[], int, int), bỏ qua: " + t);
+        }
+
+        // API 23+: read(short[], int, int, int).
+        try {
+            XposedHelpers.findAndHookMethod(AudioRecord.class, "read",
+                    short[].class, int.class, int.class, int.class, createShortArrayReadHook());
+            installed++;
+        } catch (NoSuchMethodError e) {
+            XposedBridge.log("【VCAM】AudioRecord.read(short[], int, int, int) không khả dụng, bỏ qua");
+        } catch (Throwable t) {
+            XposedBridge.log("【VCAM】Không thể hook AudioRecord.read(short[], int, int, int), bỏ qua: " + t);
+        }
+
+        if (installed > 0) {
+            XposedBridge.log("【VCAM】Microphone AudioRecord Hook 已安装: " + installed + " overload(s)");
+        } else {
+            XposedBridge.log("【VCAM】Không có overload AudioRecord.read phù hợp; bỏ qua hook microphone an toàn");
+        }
+    }
+
+    private static XC_MethodHook createByteArrayReadHook() {
+        return new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                try {
+                    if (!HookGuards.getConfig().getBoolean(ConfigManager.KEY_ENABLE_MIC_HOOK, false)) return;
+                    byte[] buffer = (byte[]) param.args[0];
+                    int offset = (Integer) param.args[1];
+                    int size = (Integer) param.args[2];
+                    if (buffer == null || offset < 0 || size < 0 || offset > buffer.length
+                            || size > buffer.length - offset) return;
+
+                    String mode = HookGuards.getConfig().getString(
+                            ConfigManager.KEY_MIC_HOOK_MODE, ConfigManager.MIC_MODE_MUTE);
                     if (ConfigManager.MIC_MODE_MUTE.equals(mode)) {
-                        // 静音：填充零值
                         Arrays.fill(buffer, offset, offset + size, (byte) 0);
                         param.setResult(size);
-                    } else if (ConfigManager.MIC_MODE_REPLACE.equals(mode) || ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
-                        // 替换：用预录制音频填充
+                    } else if (ConfigManager.MIC_MODE_REPLACE.equals(mode)
+                            || ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
                         loadAudioDataIfNeeded();
-                        if (cachedAudioData != null) {
-                            int remaining = cachedAudioData.length - cachedAudioPos;
-                            if (remaining <= 0) cachedAudioPos = 0; // 循环
+                        if (cachedAudioData != null && cachedAudioData.length > 0) {
+                            if (cachedAudioPos >= cachedAudioData.length) cachedAudioPos = 0;
                             int copyLen = Math.min(size, cachedAudioData.length - cachedAudioPos);
                             System.arraycopy(cachedAudioData, cachedAudioPos, buffer, offset, copyLen);
                             cachedAudioPos += copyLen;
                             param.setResult(copyLen);
                         }
                     }
+                } catch (Throwable t) {
+                    XposedBridge.log("【VCAM】AudioRecord byte[] callback bỏ qua lỗi: " + t);
                 }
-            });
+            }
+        };
+    }
 
-            // 双参数版本: read(byte[], int)
-            XposedHelpers.findAndHookMethod(AudioRecord.class, "read",
-                    byte[].class, int.class, new XC_MethodHook() {
-                @Override
-                protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+    private static XC_MethodHook createShortArrayReadHook() {
+        return new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                try {
                     if (!HookGuards.getConfig().getBoolean(ConfigManager.KEY_ENABLE_MIC_HOOK, false)) return;
-                    String mode = HookGuards.getConfig().getString(ConfigManager.KEY_MIC_HOOK_MODE, ConfigManager.MIC_MODE_MUTE);
-                    byte[] buffer = (byte[]) param.args[0];
-                    int offset = (int) param.args[1];
-
-                    if (ConfigManager.MIC_MODE_MUTE.equals(mode)) {
-                        Arrays.fill(buffer, offset, buffer.length, (byte) 0);
-                        param.setResult(buffer.length - offset);
-                    } else if (ConfigManager.MIC_MODE_REPLACE.equals(mode) || ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
-                        loadAudioDataIfNeeded();
-                        if (cachedAudioData != null) {
-                            int remaining = cachedAudioData.length - cachedAudioPos;
-                            if (remaining <= 0) cachedAudioPos = 0;
-                            int copyLen = Math.min(buffer.length - offset, cachedAudioData.length - cachedAudioPos);
-                            System.arraycopy(cachedAudioData, cachedAudioPos, buffer, offset, copyLen);
-                            cachedAudioPos += copyLen;
-                            param.setResult(copyLen);
-                        }
-                    }
-                }
-            });
-
-            // 短读单参数: read(short[], int, int)
-            XposedHelpers.findAndHookMethod(AudioRecord.class, "read",
-                    short[].class, int.class, int.class, new XC_MethodHook() {
-                @Override
-                protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                    if (!HookGuards.getConfig().getBoolean(ConfigManager.KEY_ENABLE_MIC_HOOK, false)) return;
-                    String mode = HookGuards.getConfig().getString(ConfigManager.KEY_MIC_HOOK_MODE, ConfigManager.MIC_MODE_MUTE);
                     short[] buffer = (short[]) param.args[0];
-                    int offset = (int) param.args[1];
-                    int size = (int) param.args[2];
+                    int offset = (Integer) param.args[1];
+                    int size = (Integer) param.args[2];
+                    if (buffer == null || offset < 0 || size < 0 || offset > buffer.length
+                            || size > buffer.length - offset) return;
 
+                    String mode = HookGuards.getConfig().getString(
+                            ConfigManager.KEY_MIC_HOOK_MODE, ConfigManager.MIC_MODE_MUTE);
                     if (ConfigManager.MIC_MODE_MUTE.equals(mode)) {
                         Arrays.fill(buffer, offset, offset + size, (short) 0);
                         param.setResult(size);
-                    } else if (ConfigManager.MIC_MODE_REPLACE.equals(mode) || ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
+                    } else if (ConfigManager.MIC_MODE_REPLACE.equals(mode)
+                            || ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
                         loadAudioDataIfNeeded();
-                        if (cachedAudioData != null) {
+                        if (cachedAudioData != null && cachedAudioData.length >= 2) {
                             int remaining = (cachedAudioData.length - cachedAudioPos) / 2;
-                            if (remaining <= 0) cachedAudioPos = 0;
+                            if (remaining <= 0) {
+                                cachedAudioPos = 0;
+                                remaining = cachedAudioData.length / 2;
+                            }
                             int copyLen = Math.min(size, remaining);
                             for (int i = 0; i < copyLen; i++) {
                                 int idx = cachedAudioPos + i * 2;
-                                if (idx + 1 < cachedAudioData.length) {
-                                    buffer[offset + i] = (short) ((cachedAudioData[idx + 1] << 8) | (cachedAudioData[idx] & 0xFF));
-                                }
+                                buffer[offset + i] = (short) (
+                                        ((cachedAudioData[idx + 1] & 0xFF) << 8)
+                                                | (cachedAudioData[idx] & 0xFF));
                             }
                             cachedAudioPos += copyLen * 2;
                             param.setResult(copyLen);
                         }
                     }
+                } catch (Throwable t) {
+                    XposedBridge.log("【VCAM】AudioRecord short[] callback bỏ qua lỗi: " + t);
                 }
-            });
-
-            XposedBridge.log("【VCAM】Microphone AudioRecord Hook 已安装");
-        } catch (Throwable e) {
-            XposedBridge.log("【VCAM】Microphone AudioRecord Hook 失败: " + e);
-        }
+            }
+        };
     }
 
     private static void loadAudioDataIfNeeded() {
