@@ -27,6 +27,10 @@ public class MicrophoneHandler {
     private static boolean audioLoadInProgress = false;
     private static String audioLoadRequestedKey = null;
 
+    // AudioRecord ByteBuffer overloads may delegate to one another on Android.
+    // Process only the outermost read so one WebRTC frame consumes PCM exactly once.
+    private static final ThreadLocal<Integer> byteBufferReadDepth = new ThreadLocal<>();
+
     // Throttled diagnostics: one log on first call, then every 100 calls per overload.
     private static int byteRead3LogCount = 0;
     private static int byteRead4LogCount = 0;
@@ -148,6 +152,10 @@ public class MicrophoneHandler {
         return new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
+                Integer currentDepth = byteBufferReadDepth.get();
+                int depth = currentDepth == null ? 0 : currentDepth;
+                param.setObjectExtra("vcam_bb_nested_read", depth > 0);
+                byteBufferReadDepth.set(depth + 1);
                 try {
                     ByteBuffer buffer = (ByteBuffer) param.args[0];
                     int requested = (Integer) param.args[1];
@@ -165,6 +173,12 @@ public class MicrophoneHandler {
 
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
+                Integer currentDepth = byteBufferReadDepth.get();
+                int depth = currentDepth == null ? 0 : currentDepth;
+                byteBufferReadDepth.set(Math.max(0, depth - 1));
+                // If this read was invoked from another ByteBuffer overload, let the outer
+                // invocation perform the sole PCM replacement and advance the shared cursor.
+                if (Boolean.TRUE.equals(param.getObjectExtra("vcam_bb_nested_read"))) return;
                 try {
                     ByteBuffer buffer = (ByteBuffer) param.getObjectExtra("vcam_bb_buffer");
                     int requested = param.getObjectExtra("vcam_bb_requested") instanceof Integer
