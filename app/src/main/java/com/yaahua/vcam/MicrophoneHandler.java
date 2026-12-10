@@ -487,7 +487,6 @@ public class MicrophoneHandler {
                     if (files != null && files.length > 0) selected = files[0];
                 }
                 source = selected;
-            }
 
             if (source == null || !source.isFile()) {
                 XposedBridge.log("【VCAM】Audio source missing; physical microphone suppressed with silence");
