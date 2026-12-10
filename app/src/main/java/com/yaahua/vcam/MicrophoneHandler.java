@@ -291,6 +291,9 @@ public class MicrophoneHandler {
                             } else if (ConfigManager.MIC_MODE_REPLACE.equals(mode)
                                     || ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
                                 requestAudioDataIfNeeded();
+                                if (ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
+                                    awaitAudioDataReady("ByteBuffer");
+                                }
                                 // Overwrite every byte returned by AudioRecord so physical-mic samples never leak.
                                 while (target.hasRemaining()) target.put((byte) 0);
                                 synchronized (MicrophoneHandler.class) {
@@ -381,6 +384,9 @@ public class MicrophoneHandler {
                     } else if (ConfigManager.MIC_MODE_REPLACE.equals(mode)
                             || ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
                         requestAudioDataIfNeeded();
+                        if (ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
+                            awaitAudioDataReady("byte[]");
+                        }
                         // Silence physical microphone while the video PCM cache is not ready.
                         Arrays.fill(buffer, offset, offset + size, (byte) 0);
                         synchronized (MicrophoneHandler.class) {
@@ -433,6 +439,9 @@ public class MicrophoneHandler {
                     } else if (ConfigManager.MIC_MODE_REPLACE.equals(mode)
                             || ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
                         requestAudioDataIfNeeded();
+                        if (ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
+                            awaitAudioDataReady("short[]");
+                        }
                         // Silence physical microphone while the video PCM cache is not ready.
                         Arrays.fill(buffer, offset, offset + size, (short) 0);
                         synchronized (MicrophoneHandler.class) {
@@ -500,6 +509,38 @@ public class MicrophoneHandler {
         // 16 kHz mono PCM16 = 32 bytes per millisecond.
         long bytePosition = (positionMs * 32L) % audio.length;
         return (int) (bytePosition & ~1L);
+    }
+
+    // Hold the first video-sync AudioRecord callback until background PCM decode publishes
+    // a complete buffer. This prevents Zalo from consuming startup silence while decoding.
+    // The wait is on the dedicated audio-read callback, never on the decoder thread.
+    private static boolean awaitAudioDataReady(String source) {
+        final long started = android.os.SystemClock.elapsedRealtime();
+        final long deadline = started + 15000L;
+        synchronized (MicrophoneHandler.class) {
+            while (audioLoadInProgress && (cachedAudioData == null || cachedAudioData.length == 0)) {
+                long remaining = deadline - android.os.SystemClock.elapsedRealtime();
+                if (remaining <= 0) {
+                    XposedBridge.log("【VCAM】PCM readiness wait timed out after 15000ms source=" + source);
+                    return false;
+                }
+                try {
+                    MicrophoneHandler.class.wait(Math.min(100L, remaining));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    XposedBridge.log("【VCAM】PCM readiness wait interrupted source=" + source);
+                    return false;
+                }
+            }
+            boolean ready = cachedAudioData != null && cachedAudioData.length > 0;
+            long waited = android.os.SystemClock.elapsedRealtime() - started;
+            if (waited > 20L || !ready) {
+                XposedBridge.log("【VCAM】PCM readiness gate source=" + source
+                        + " ready=" + ready + " waitedMs=" + waited
+                        + " loading=" + audioLoadInProgress);
+            }
+            return ready;
+        }
     }
 
     // Schedule decoding off the WebRTC AudioRecord callback thread.
@@ -580,6 +621,7 @@ public class MicrophoneHandler {
                             cachedAudioPos = 0;
                             audioLoadInProgress = false;
                         }
+                        MicrophoneHandler.class.notifyAll();
                     }
                     if (decoded != null && decoded.length > 0) {
                         XposedBridge.log("【VCAM】Audio background publish keyCurrent="
