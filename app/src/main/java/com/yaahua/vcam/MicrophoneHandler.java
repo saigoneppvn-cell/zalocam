@@ -561,10 +561,14 @@ public class MicrophoneHandler {
             }
             if (!selectedVideo.isFile()) return;
 
-            String cacheName = selectedVideo.getName() + "." + selectedVideo.length()
-                    + "." + selectedVideo.lastModified() + ".pcm16k";
-            final String key = "video_sync_pcm|" + selectedVideo.getAbsolutePath()
-                    + "|" + selectedVideo.length() + "|" + selectedVideo.lastModified();
+            final String selectedVideoPath = selectedVideo.getAbsolutePath();
+            final String selectedVideoName = selectedVideo.getName();
+            final long selectedVideoLength = selectedVideo.length();
+            final long selectedVideoModified = selectedVideo.lastModified();
+            final String cacheName = selectedVideoName + "." + selectedVideoLength
+                    + "." + selectedVideoModified + ".pcm16k";
+            final String key = "video_sync_pcm|" + selectedVideoPath
+                    + "|" + selectedVideoLength + "|" + selectedVideoModified;
             synchronized (MicrophoneHandler.class) {
                 if (key.equals(audioLoadRequestedKey)
                         && (audioLoadInProgress || (cachedAudioData != null && cachedAudioData.length > 0))) return;
@@ -604,14 +608,14 @@ public class MicrophoneHandler {
                         throw new java.io.IOException("Invalid PCM payload");
                     }
                     XposedBridge.log("【VCAM】ZaloCam PCM received bytes=" + imported.length
-                            + " source=" + selectedVideo.getName());
+                            + " source=" + selectedVideoName);
                 } catch (Throwable t) {
                     XposedBridge.log("【VCAM】ZaloCam PCM import failed: " + t);
                 } finally {
                     synchronized (MicrophoneHandler.class) {
                         if (key.equals(audioLoadRequestedKey)) {
                             if (imported != null && imported.length >= 2 && (imported.length & 1) == 0) {
-                                cachedAudioPath = selectedVideo.getAbsolutePath();
+                                cachedAudioPath = selectedVideoPath;
                                 cachedAudioData = imported;
                                 cachedAudioPos = 0;
                             } else {
