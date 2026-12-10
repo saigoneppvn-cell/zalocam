@@ -147,50 +147,115 @@ public class MicrophoneHandler {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
                 try {
-                    if (!HookGuards.getConfig().getBoolean(ConfigManager.KEY_ENABLE_MIC_HOOK, false)) return;
-
                     ByteBuffer buffer = (ByteBuffer) param.args[0];
-                    int size = (Integer) param.args[1];
-                    int offset = buffer != null ? buffer.position() : -1;
-                    int capacity = buffer != null ? buffer.capacity() : 0;
-                    logAudioRecordRead("ByteBuffer/" + param.args.length, offset, size, capacity,
-                            cachedAudioData != null && cachedAudioData.length > 0);
+                    int requested = (Integer) param.args[1];
+                    int posBefore = buffer != null ? buffer.position() : -1;
+                    int remBefore = buffer != null ? buffer.remaining() : 0;
+                    param.setObjectExtra("vcam_bb_buffer", buffer);
+                    param.setObjectExtra("vcam_bb_requested", requested);
+                    param.setObjectExtra("vcam_bb_pos", posBefore);
+                    param.setObjectExtra("vcam_bb_remaining", remBefore);
+                    param.setObjectExtra("vcam_bb_direct", buffer != null && buffer.isDirect());
+                } catch (Throwable t) {
+                    XposedBridge.log("【VCAM】AudioRecord ByteBuffer before-hook bỏ qua lỗi: " + t);
+                }
+            }
 
-                    if (buffer == null || size < 0 || offset < 0
-                            || offset > buffer.limit() || size > buffer.remaining()) return;
+            @Override
+            protected void afterHookedMethod(MethodHookParam param) {
+                try {
+                    ByteBuffer buffer = (ByteBuffer) param.getObjectExtra("vcam_bb_buffer");
+                    int requested = param.getObjectExtra("vcam_bb_requested") instanceof Integer
+                            ? (Integer) param.getObjectExtra("vcam_bb_requested") : 0;
+                    int posBefore = param.getObjectExtra("vcam_bb_pos") instanceof Integer
+                            ? (Integer) param.getObjectExtra("vcam_bb_pos") : -1;
+                    int remBefore = param.getObjectExtra("vcam_bb_remaining") instanceof Integer
+                            ? (Integer) param.getObjectExtra("vcam_bb_remaining") : 0;
+                    boolean isDirect = Boolean.TRUE.equals(param.getObjectExtra("vcam_bb_direct"));
+                    int result = -1;
+                    int written = 0;
+                    int peakSample = 0;
 
-                    String mode = HookGuards.getConfig().getString(
-                            ConfigManager.KEY_MIC_HOOK_MODE, ConfigManager.MIC_MODE_MUTE);
-                    if (ConfigManager.MIC_MODE_MUTE.equals(mode)) {
-                        int end = offset + size;
-                        if (end > buffer.limit() || end > capacity) return;
-                        for (int i = 0; i < size; i++) buffer.put((byte) 0);
-                        param.setResult(size);
-                    } else if (ConfigManager.MIC_MODE_REPLACE.equals(mode)
-                            || ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
-                        loadAudioDataIfNeeded();
-                        if (cachedAudioData != null && cachedAudioData.length > 0) {
-                            if (cachedAudioPos >= cachedAudioData.length) cachedAudioPos = 0;
-                            int writable = Math.min(size, buffer.remaining());
-                            writable = Math.min(writable, buffer.limit() - buffer.position());
-                            if (writable <= 0) return;
-                            int copyLen = Math.min(writable, cachedAudioData.length - cachedAudioPos);
-                            if (copyLen <= 0) {
-                                cachedAudioPos = 0;
-                                copyLen = Math.min(writable, cachedAudioData.length);
+                    if (!param.hasThrowable() && param.getResult() instanceof Number) {
+                        result = ((Number) param.getResult()).intValue();
+                    }
+
+                    if (buffer != null && result > 0 && posBefore >= 0
+                            && HookGuards.getConfig().getBoolean(ConfigManager.KEY_ENABLE_MIC_HOOK, false)) {
+                        int safeLimit = Math.min(result, Math.min(requested, remBefore));
+                        int currentLimit = buffer.limit();
+                        if (posBefore <= currentLimit && safeLimit > 0
+                                && safeLimit <= currentLimit - posBefore) {
+                            String mode = HookGuards.getConfig().getString(
+                                    ConfigManager.KEY_MIC_HOOK_MODE, ConfigManager.MIC_MODE_MUTE);
+                            ByteBuffer target = buffer.duplicate();
+                            target.position(posBefore);
+                            target.limit(posBefore + safeLimit);
+
+                            if (ConfigManager.MIC_MODE_MUTE.equals(mode)) {
+                                while (target.hasRemaining()) target.put((byte) 0);
+                                written = safeLimit;
+                            } else if (ConfigManager.MIC_MODE_REPLACE.equals(mode)
+                                    || ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
+                                loadAudioDataIfNeeded();
+                                if (cachedAudioData != null && cachedAudioData.length > 0) {
+                                    if (cachedAudioPos >= cachedAudioData.length) cachedAudioPos = 0;
+                                    int copyLen = Math.min(safeLimit, cachedAudioData.length - cachedAudioPos);
+                                    if (copyLen <= 0) {
+                                        cachedAudioPos = 0;
+                                        copyLen = Math.min(safeLimit, cachedAudioData.length);
+                                    }
+                                    if (copyLen > 0) {
+                                        target.put(cachedAudioData, cachedAudioPos, copyLen);
+                                        cachedAudioPos += copyLen;
+                                        written = copyLen;
+                                    }
+                                }
                             }
-                            if (copyLen > 0) {
-                                buffer.put(cachedAudioData, cachedAudioPos, copyLen);
-                                cachedAudioPos += copyLen;
-                                param.setResult(copyLen);
+
+                            if (written > 0) {
+                                ByteBuffer verify = buffer.duplicate();
+                                verify.position(posBefore);
+                                verify.limit(posBefore + written);
+                                while (verify.remaining() >= 2) {
+                                    int b1 = verify.get() & 0xFF;
+                                    int b2 = verify.get() & 0xFF;
+                                    int sample = java.nio.ByteOrder.nativeOrder() == java.nio.ByteOrder.LITTLE_ENDIAN
+                                            ? (short) ((b2 << 8) | b1) : (short) ((b1 << 8) | b2);
+                                    peakSample = Math.max(peakSample, Math.abs(sample));
+                                }
                             }
                         }
                     }
+
+                    logByteBufferReadDiagnostic("ByteBuffer/" + param.args.length,
+                            isDirect, posBefore, remBefore, written, peakSample, result,
+                            cachedAudioData != null && cachedAudioData.length > 0);
                 } catch (Throwable t) {
                     XposedBridge.log("【VCAM】AudioRecord ByteBuffer callback bỏ qua lỗi: " + t);
                 }
             }
         };
+    }
+
+    private static void logByteBufferReadDiagnostic(String overload, boolean isDirect,
+            int posBefore, int remBefore, int written, int peakSample, int result, boolean hasAudio) {
+        try {
+            int count;
+            synchronized (MicrophoneHandler.class) {
+                if ("ByteBuffer/2".equals(overload)) count = ++byteBufferRead2LogCount;
+                else count = ++byteBufferRead3LogCount;
+            }
+            if (count == 1 || count % 100 == 0) {
+                XposedBridge.log("【VCAM】AudioRecord.read " + overload
+                        + " call=" + count + " direct=" + isDirect
+                        + " posBefore=" + posBefore + " remBefore=" + remBefore
+                        + " written=" + written + " peakSample=" + peakSample
+                        + " result=" + result + " audioData=" + (hasAudio ? "yes" : "no"));
+            }
+        } catch (Throwable ignored) {
+            // Diagnostic logging must never affect the hooked application.
+        }
     }
 
     private static XC_MethodHook createByteArrayReadHook() {
