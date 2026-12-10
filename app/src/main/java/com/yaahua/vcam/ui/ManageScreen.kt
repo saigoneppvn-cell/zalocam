@@ -156,6 +156,7 @@ fun ManageScreen(viewModel: MediaViewModel) {
                                 durationMs = video.durationMs,
                                 videoPath = video.file.absolutePath,
                                 imageLoader = videoImageLoader,
+                                decodeStatus = uiState.audioDecodeStatuses[video.name] ?: "NOT_DECODED",
                                 isSelected = video.name == uiState.selectedVideoName,
                                 isAudio = false,
                                 onSelect = { viewModel.selectVideo(video.name) },
@@ -206,7 +207,8 @@ private fun MediaCard(
     onSelect: () -> Unit,
     onDelete: () -> Unit,
     videoPath: String? = null,
-    imageLoader: ImageLoader? = null
+    imageLoader: ImageLoader? = null,
+    decodeStatus: String = "NOT_DECODED"
 ) {
     val context = LocalContext.current
     Card(
@@ -267,8 +269,20 @@ private fun MediaCard(
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(text = name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(text = name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                        modifier = Modifier.weight(1f, fill = false))
+                    if (!isAudio) {
+                        val statusColor = when (decodeStatus) {
+                            "READY" -> Color(0xFF16A34A)
+                            "DECODING" -> Color(0xFFF59E0B)
+                            "FAILED" -> Color(0xFFDC2626)
+                            else -> Color(0xFFDC2626)
+                        }
+                        Box(Modifier.padding(start = 8.dp).size(9.dp).clip(CircleShape).background(statusColor))
+                    }
+                }
                 Spacer(Modifier.height(4.dp))
                 Row {
                     Text(text = String.format(Locale.getDefault(), "%.1f MB", sizeMb),
