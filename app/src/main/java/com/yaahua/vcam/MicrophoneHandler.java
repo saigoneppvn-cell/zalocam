@@ -54,8 +54,7 @@ public class MicrophoneHandler {
         // Hook MediaRecorder.setCamera — 检测录像行为
         hookMediaRecorderSetCamera(lpparam);
         hookWebRtcAudioEffects();
-        // Decode the selected source before the first WebRTC read whenever it is already available.
-        preloadAudioSourceIfConfigured();
+        hookSelectedVideoForAudioPredecode();
     }
 
     private static boolean isVideoAudioInjectionEnabled() {
@@ -70,9 +69,34 @@ public class MicrophoneHandler {
         }
     }
 
-    private static void preloadAudioSourceIfConfigured() {
-        if (!isVideoAudioInjectionEnabled()) return;
-        requestAudioDataIfNeeded();
+    // Hook the existing video-source materialization point. HookMain calls
+    // HookGuards.getVideoFile() after startup and whenever the selected media changes.
+    // Decode only after that method has returned a ready private copy; do not touch its
+    // return value or any camera/player state.
+    private static void hookSelectedVideoForAudioPredecode() {
+        try {
+            XposedHelpers.findAndHookMethod(HookGuards.class, "getVideoFile", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (!isVideoAudioInjectionEnabled()) return;
+                    String mode;
+                    try {
+                        mode = HookGuards.getConfig().getString(
+                                ConfigManager.KEY_MIC_HOOK_MODE, ConfigManager.MIC_MODE_MUTE);
+                    } catch (Throwable ignored) {
+                        return;
+                    }
+                    if (!ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) return;
+                    Object result = param.getResult();
+                    if (result instanceof File && ((File) result).isFile()) {
+                        requestAudioDataIfNeeded((File) result);
+                    }
+                }
+            });
+            XposedBridge.log("【VCAM】Selected-video PCM predecode hook installed");
+        } catch (Throwable t) {
+            XposedBridge.log("【VCAM】Selected-video PCM predecode hook unavailable: " + t);
+        }
     }
 
     // Injected media is already prepared audio. Disable only Android's platform
@@ -429,13 +453,18 @@ public class MicrophoneHandler {
 
     // Schedule decoding off the WebRTC AudioRecord callback thread.
     private static void requestAudioDataIfNeeded() {
+        requestAudioDataIfNeeded(null);
+    }
+
+    private static void requestAudioDataIfNeeded(File preparedVideoSource) {
         try {
             if (!HookGuards.getConfig().getBoolean(ConfigManager.KEY_ENABLE_MIC_HOOK, false)) return;
             String mode = HookGuards.getConfig().getString(
                     ConfigManager.KEY_MIC_HOOK_MODE, ConfigManager.MIC_MODE_MUTE);
             final File source;
             if (ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
-                source = HookGuards.getVideoFile();
+                source = preparedVideoSource != null && preparedVideoSource.isFile()
+                        ? preparedVideoSource : HookGuards.getVideoFile();
             } else {
                 String selectedAudio = HookGuards.getConfig().getString(
                         ConfigManager.KEY_SELECTED_AUDIO, null);
@@ -481,7 +510,8 @@ public class MicrophoneHandler {
             Thread loader = new Thread(() -> {
                 byte[] decoded = null;
                 try {
-                    XposedBridge.log("【VCAM】Audio background load start mode=" + mode + " source=" + path);
+                    XposedBridge.log("【VCAM】Audio background load start mode=" + mode + " source=" + path
+                            + " trigger=video_source_ready target=16000Hz_mono_pcm16");
                     decoded = decodeAudioToPcm16kMono(path);
                     if (decoded != null && decoded.length > 0) {
                         logCachedAudioState("BACKGROUND_DECODE_OK", mode, path, decoded);
