@@ -2,6 +2,10 @@ package com.yaahua.vcam;
 
 import android.hardware.Camera;
 import android.media.AudioRecord;
+import android.media.audiofx.AudioEffect;
+import android.media.audiofx.AcousticEchoCanceler;
+import android.media.audiofx.AutomaticGainControl;
+import android.media.audiofx.NoiseSuppressor;
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
@@ -38,6 +42,7 @@ public class MicrophoneHandler {
     private static int shortRead4LogCount = 0;
     private static int byteBufferRead2LogCount = 0;
     private static int byteBufferRead3LogCount = 0;
+    private static volatile boolean audioEffectsBypassLogged = false;
 
     public static void init(final XC_LoadPackage.LoadPackageParam lpparam) {
         // Hook AudioRecord.read — 拦截音频读取，实现静音/替换
@@ -48,6 +53,54 @@ public class MicrophoneHandler {
 
         // Hook MediaRecorder.setCamera — 检测录像行为
         hookMediaRecorderSetCamera(lpparam);
+        hookWebRtcAudioEffects();
+        // Decode the selected source before the first WebRTC read whenever it is already available.
+        preloadAudioSourceIfConfigured();
+    }
+
+    private static boolean isVideoAudioInjectionEnabled() {
+        try {
+            if (!HookGuards.getConfig().getBoolean(ConfigManager.KEY_ENABLE_MIC_HOOK, false)) return false;
+            String mode = HookGuards.getConfig().getString(
+                    ConfigManager.KEY_MIC_HOOK_MODE, ConfigManager.MIC_MODE_MUTE);
+            return ConfigManager.MIC_MODE_REPLACE.equals(mode)
+                    || ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static void preloadAudioSourceIfConfigured() {
+        if (!isVideoAudioInjectionEnabled()) return;
+        requestAudioDataIfNeeded();
+    }
+
+    // Injected media is already prepared audio. Disable only Android's platform
+    // AEC/AGC/NS effects for this injection mode so they do not pump, suppress,
+    // or reshape the synthetic signal before WebRTC sends it.
+    private static void hookWebRtcAudioEffects() {
+        try {
+            XposedHelpers.findAndHookMethod(AudioEffect.class, "setEnabled", boolean.class,
+                    new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (!Boolean.TRUE.equals(param.args[0]) || !isVideoAudioInjectionEnabled()) return;
+                    Object effect = param.thisObject;
+                    if (effect instanceof AcousticEchoCanceler
+                            || effect instanceof AutomaticGainControl
+                            || effect instanceof NoiseSuppressor) {
+                        param.args[0] = false;
+                        if (!audioEffectsBypassLogged) {
+                            audioEffectsBypassLogged = true;
+                            XposedBridge.log("【VCAM】Platform WebRTC AEC/AGC/NS bypassed for injected PCM");
+                        }
+                    }
+                }
+            });
+            XposedBridge.log("【VCAM】Platform audio-effect guard installed");
+        } catch (Throwable t) {
+            XposedBridge.log("【VCAM】Platform audio-effect guard unavailable: " + t);
+        }
     }
 
     // ======================== AudioRecord.read ========================
@@ -377,6 +430,7 @@ public class MicrophoneHandler {
     // Schedule decoding off the WebRTC AudioRecord callback thread.
     private static void requestAudioDataIfNeeded() {
         try {
+            if (!HookGuards.getConfig().getBoolean(ConfigManager.KEY_ENABLE_MIC_HOOK, false)) return;
             String mode = HookGuards.getConfig().getString(
                     ConfigManager.KEY_MIC_HOOK_MODE, ConfigManager.MIC_MODE_MUTE);
             final File source;
@@ -564,6 +618,7 @@ public class MicrophoneHandler {
                     + " sourceRate=" + outputSampleRate
                     + " sourceChannels=" + outputChannels
                     + " pcmEncoding=" + outputPcmEncoding
+                    + " inputNearClipSamples=" + calculatePcmNearClipCount(decoded, outputPcmEncoding)
                     + " outputBytes=" + (normalized == null ? 0 : normalized.length)
                     + " outputRate=16000 outputChannels=1 peakSample=" + calculatePcmPeak(normalized));
             return normalized;
@@ -618,42 +673,60 @@ public class MicrophoneHandler {
             int outputFrames = Math.max(1, (int) (((long) frames * 16000L) / sampleRate));
             byte[] output = new byte[outputFrames * 2];
 
-            // A linear interpolator aliases high-frequency content when reducing 44.1/48 kHz
-            // audio to WebRTC's 16 kHz input. Use a windowed-sinc low-pass resampler instead.
-            // The cutoff tracks the Nyquist limit of the destination rate; the Hann window
-            // limits ringing while preserving substantially more detail than simple averaging.
+            // Polyphase windowed-sinc resampling: coefficients are calculated once per
+            // fractional phase, not for every output sample. This removes the expensive
+            // per-sample sin/cos work that was delaying the first audio frame.
             double rateRatio = Math.min(1.0, 16000.0 / sampleRate);
-            double cutoff = 0.5 * rateRatio * 0.96; // cycles per input sample
-            int radius = Math.min(96, Math.max(24,
-                    (int) Math.ceil(24.0 / rateRatio)));
+            double cutoff = 0.5 * rateRatio * 0.94;
+            int radius = Math.min(48, Math.max(16, (int) Math.ceil(12.0 / rateRatio)));
+            int tapCount = radius * 2;
+            final int phaseCount = 256;
+            double[][] coefficients = new double[phaseCount][tapCount];
 
-            for (int i = 0; i < outputFrames; i++) {
-                double sourcePosition = ((double) i * sampleRate) / 16000.0;
-                int center = (int) Math.floor(sourcePosition);
-                double weightedSum = 0.0;
-                double weightTotal = 0.0;
-
-                for (int tap = center - radius + 1; tap <= center + radius; tap++) {
-                    double distance = sourcePosition - tap;
-                    double absDistance = Math.abs(distance);
-                    if (absDistance >= radius) continue;
-
+            for (int phase = 0; phase < phaseCount; phase++) {
+                double fraction = (double) phase / phaseCount;
+                double sum = 0.0;
+                for (int tap = 0; tap < tapCount; tap++) {
+                    int offset = tap - radius + 1;
+                    double distance = fraction - offset;
+                    if (Math.abs(distance) >= radius) continue;
                     double window = 0.5 + 0.5 * Math.cos(Math.PI * distance / radius);
                     double scaledDistance = 2.0 * cutoff * distance;
                     double sinc = Math.abs(scaledDistance) < 1.0e-9
                             ? 1.0
                             : Math.sin(Math.PI * scaledDistance) / (Math.PI * scaledDistance);
                     double weight = (2.0 * cutoff) * sinc * window;
+                    coefficients[phase][tap] = weight;
+                    sum += weight;
+                }
+                if (Math.abs(sum) > 1.0e-12) {
+                    for (int tap = 0; tap < tapCount; tap++) coefficients[phase][tap] /= sum;
+                }
+            }
 
-                    // Clamp at the edges to avoid introducing artificial zero-padding dips.
-                    int sourceIndex = Math.max(0, Math.min(frames - 1, tap));
-                    weightedSum += mono[sourceIndex] * weight;
-                    weightTotal += weight;
+            for (int i = 0; i < outputFrames; i++) {
+                double sourcePosition = ((double) i * sampleRate) / 16000.0;
+                int center = (int) sourcePosition;
+                double fraction = sourcePosition - center;
+                int phase = (int) Math.round(fraction * phaseCount);
+                if (phase >= phaseCount) {
+                    phase = 0;
+                    center++;
                 }
 
-                int sample = weightTotal != 0.0
-                        ? (int) Math.round(weightedSum / weightTotal) : mono[center];
-                sample = Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, sample));
+                double weightedSum = 0.0;
+                for (int tap = 0; tap < tapCount; tap++) {
+                    int sourceIndex = center + tap - radius + 1;
+                    sourceIndex = Math.max(0, Math.min(frames - 1, sourceIndex));
+                    weightedSum += mono[sourceIndex] * coefficients[phase][tap];
+                }
+
+                int sample = (int) Math.round(weightedSum);
+                // Soft-knee peak control leaves headroom for WebRTC's downstream processing.
+                double normalized = Math.abs(sample) / 32768.0;
+                double limited = 0.88 * Math.tanh(normalized / 0.88) / Math.tanh(1.0 / 0.88);
+                sample = (int) Math.round(Math.copySign(limited * 32768.0, sample));
+                sample = Math.max(-29490, Math.min(29490, sample));
                 output[i * 2] = (byte) (sample & 0xFF);
                 output[i * 2 + 1] = (byte) ((sample >> 8) & 0xFF);
             }
@@ -661,6 +734,31 @@ public class MicrophoneHandler {
         } catch (Throwable t) {
             XposedBridge.log("【VCAM】PCM resample/downmix failed safely: " + t);
             return null;
+        }
+    }
+
+    private static long calculatePcmNearClipCount(byte[] data, int encoding) {
+        try {
+            if (data == null) return 0;
+            int bytesPerSample = encoding == 4 ? 4 : (encoding == 3 ? 1 : 2);
+            long count = 0;
+            for (int i = 0; i + bytesPerSample <= data.length; i += bytesPerSample) {
+                double value;
+                if (encoding == 4) {
+                    int bits = (data[i] & 0xFF) | ((data[i + 1] & 0xFF) << 8)
+                            | ((data[i + 2] & 0xFF) << 16) | (data[i + 3] << 24);
+                    value = Math.abs(Float.intBitsToFloat(bits));
+                    if (value >= 0.995) count++;
+                } else if (encoding == 3) {
+                    if (Math.abs((data[i] & 0xFF) - 128) >= 126) count++;
+                } else {
+                    int value16 = (short) (((data[i + 1] & 0xFF) << 8) | (data[i] & 0xFF));
+                    if (Math.abs(value16) >= 32700) count++;
+                }
+            }
+            return count;
+        } catch (Throwable ignored) {
+            return 0;
         }
     }
 
