@@ -471,9 +471,7 @@ public class MicrophoneHandler {
                 return;
             }
             final File source;
-            if (ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
-                return;
-            } else {
+            {
                 String selectedAudio = HookGuards.getConfig().getString(
                         ConfigManager.KEY_SELECTED_AUDIO, null);
                 File selected = (selectedAudio != null && !selectedAudio.trim().isEmpty())
@@ -560,6 +558,9 @@ public class MicrophoneHandler {
                     ConfigManager.KEY_SELECTED_VIDEO, null);
             if (selectedPath == null || selectedPath.trim().isEmpty()) return;
             File selectedVideo = new File(selectedPath);
+            if (!selectedVideo.isFile()) {
+                selectedVideo = new File(ConfigManager.DEFAULT_CONFIG_DIR, selectedPath);
+            }
             if (!selectedVideo.isFile()) return;
 
             String cacheName = selectedVideo.getName() + "." + selectedVideo.length()
@@ -569,14 +570,17 @@ public class MicrophoneHandler {
             synchronized (MicrophoneHandler.class) {
                 if (key.equals(audioLoadRequestedKey)
                         && (audioLoadInProgress || (cachedAudioData != null && cachedAudioData.length > 0))) return;
+                if (!key.equals(audioLoadRequestedKey)) {
+                    audioLoadRequestedKey = key;
+                    audioLoadInProgress = false;
+                    cachedAudioPath = null;
+                    cachedAudioData = null;
+                    cachedAudioPos = 0;
+                }
                 long now = android.os.SystemClock.elapsedRealtime();
                 if (now - lastPcmImportAttemptMs < 750) return;
                 lastPcmImportAttemptMs = now;
-                audioLoadRequestedKey = key;
                 audioLoadInProgress = true;
-                cachedAudioPath = null;
-                cachedAudioData = null;
-                cachedAudioPos = 0;
             }
 
             Thread loader = new Thread(() -> {
