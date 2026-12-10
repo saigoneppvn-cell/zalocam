@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">VCAM</string>
+    <string name="description">請前往線上倉庫來查看使用方法，應用更新和迴響缺陷</string>
+    <string name="Warning">請勿用於非法用途，所有後果自負！</string>
+    <string name="permission_lack_warn">無許可權</string>
+    <string name="permission_description">訪問本地目錄的許可權用於設定設定檔，如果拒絕，您需要手動設定設定檔。</string>
+    <string name="positive">確定</string>
+    <string name="negative">拒絕</string>
+</resources>

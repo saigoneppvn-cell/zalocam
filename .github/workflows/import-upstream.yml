@@ -1,0 +1,13 @@
+name: Import VCAM upstream source
+
+# Disabled: upstream rsync --delete overwrote customized app code.
+# Re-enable only after implementing a non-destructive, reviewed sync strategy.
+on:
+  workflow_dispatch:
+
+jobs:
+  disabled:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Explain disabled sync
+        run: echo "Upstream sync is intentionally disabled to protect customized source."

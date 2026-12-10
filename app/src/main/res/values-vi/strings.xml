@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">VCAM</string>
+    <string name="module_description">Camera ảo Android</string>
+    <string name="description">Truy cập kho mã nguồn trực tuyến để xem bản cập nhật mới nhất</string>
+    <string name="Warning">Nghiêm cấm sử dụng vào bất kỳ mục đích trái pháp luật nào!</string>
+
+    <!-- Quyền truy cập -->
+    <string name="permission_switch_text">Cấp quyền truy cập bộ nhớ</string>
+    <string name="permission_lack_warn">Thiếu quyền cần thiết</string>
+    <string name="permission_description">Quyền truy cập bộ nhớ dùng để thiết lập các tệp cấu hình.</string>
+    <string name="positive">Đồng ý</string>
+    <string name="negative">Từ chối</string>
+
+    <!-- Trạng thái màn hình chính -->
+    <string name="status_no_permission">Chưa có quyền</string>
+    <string name="status_working">Đang hoạt động</string>
+    <string name="status_paused">Đã tạm dừng</string>
+    <string name="status_module_inactive">Mô-đun chưa được kích hoạt</string>
+    <string name="status_activate_hint">Hãy kích hoạt mô-đun trong trình quản lý Xposed rồi khởi động lại</string>
+    <string name="status_grant_permission">Cấp quyền</string>
+    <string name="status_label_play_mode">Chế độ phát</string>
+    <string name="status_label_mic">Micrô</string>
+    <string name="status_label_video_sound">Âm thanh gốc của video</string>
+    <string name="status_label_notification">Điều khiển thông báo</string>
+    <string name="status_value_on">Bật</string>
+    <string name="status_value_off">Tắt</string>
+    <string name="status_value_random_play">Phát ngẫu nhiên</string>
+    <string name="status_value_sequential_play">Phát lần lượt</string>
+    <string name="status_value_mic_mute">Tắt tiếng</string>
+    <string name="status_value_mic_replace">Thay thế âm thanh</string>
+    <string name="status_value_mic_sync">Đồng bộ video</string>
+
+    <!-- Màn hình cài đặt -->
+    <string name="settings_category_general">Cài đặt chung</string>
+    <string name="settings_notification_control">Bật điều khiển trên thanh thông báo</string>
+    <string name="settings_notification_control_desc">Chuyển video nhanh từ thanh thông báo</string>
+    <string name="settings_play_sound">Phát âm thanh</string>
+    <string name="settings_play_sound_desc">Phát âm thanh gốc khi thay thế video</string>
+    <string name="settings_mic_hook">Can thiệp micrô</string>
+    <string name="settings_mic_hook_desc">Can thiệp đầu vào micrô</string>
+    <string name="mic_mode_mute">Chế độ tắt tiếng</string>
+    <string name="mic_mode_mute_desc">Xuất dữ liệu âm thanh im lặng</string>
+    <string name="mic_mode_replace">Thay thế âm thanh</string>
+    <string name="mic_mode_replace_desc">Chèn tệp âm thanh tùy chỉnh</string>
+    <string name="mic_mode_video_sync">Đồng bộ video</string>
+    <string name="mic_mode_video_sync_desc">Phát đường tiếng gốc của video</string>
+    <string name="settings_random_play">Phát ngẫu nhiên</string>
+    <string name="settings_random_play_desc">Chọn ngẫu nhiên từ danh sách video</string>
+    <string name="settings_category_advanced">Cài đặt nâng cao</string>
+    <string name="settings_force_private_dir">Bắt buộc dùng thư mục riêng</string>
+    <string name="settings_force_private_dir_desc">Khắc phục lỗi một số ứng dụng không đọc được tệp</string>
+    <string name="settings_disable_toast">Tắt thông báo Toast</string>
+    <string name="settings_disable_toast_desc">Ẩn tất cả thông báo thao tác</string>
+    <string name="settings_enable_photo_fake">Bật thay thế ảnh chụp</string>
+    <string name="settings_enable_photo_fake_desc">Chặn yêu cầu chụp ảnh và chèn khung hình video</string>
+    <string name="settings_disable_module">Tắt mô-đun</string>
+    <string name="settings_disable_module_desc">Tạm thời tắt toàn bộ chức năng Hook</string>
+    <string name="settings_system_permission">Cài đặt quyền hệ thống</string>
+    <string name="settings_system_permission_desc">Quản lý quyền bộ nhớ và thông báo</string>
+
+    <!-- Cài đặt luồng mạng -->
+    <string name="settings_category_stream">Cài đặt luồng mạng</string>
+    <string name="settings_media_source_type">Loại nguồn media</string>
+    <string name="settings_media_source_local">Tệp cục bộ</string>
+    <string name="settings_media_source_stream">Luồng mạng</string>
+    <string name="settings_stream_url">Địa chỉ luồng</string>
+    <string name="settings_stream_url_hint">Nhập địa chỉ như rtsp://, rtmp://…</string>
+    <string name="settings_stream_auto_reconnect">Tự động kết nối lại</string>
+    <string name="settings_stream_auto_reconnect_desc">Tự kết nối lại khi luồng bị ngắt</string>
+    <string name="settings_stream_local_fallback">Dự phòng bằng tệp cục bộ</string>
+    <string name="settings_stream_local_fallback_desc">Chuyển về video cục bộ khi luồng không khả dụng</string>
+    <string name="settings_stream_transport_hint">Giao thức truyền tải RTSP</string>
+    <string name="settings_stream_transport_auto">Tự động</string>
+    <string name="settings_stream_transport_tcp">TCP</string>
+    <string name="settings_stream_transport_udp">UDP</string>
+    <string name="settings_stream_timeout">Thời gian chờ kết nối</string>
+
+    <!-- Điều hướng -->
+    <string name="nav_home">Trang chủ</string>
+    <string name="nav_manage">Quản lý</string>
+    <string name="nav_settings">Cài đặt</string>
+
+    <!-- Màn hình quản lý -->
+    <string name="tab_video_manage">Video</string>
+    <string name="tab_audio_manage">Âm thanh</string>
+    <string name="desc_add_media">Thêm tệp media</string>
+    <string name="status_no_video">Chưa có tệp video</string>
+    <string name="status_no_audio">Chưa có tệp âm thanh</string>
+    <string name="import_to_camera_dir">Sao chép vào thư mục Camera1</string>
+    <string name="select_from_storage">Chọn từ bộ nhớ (dùng tệp gốc)</string>
+
+    <!-- Giới thiệu -->
+    <string name="about_title">Giới thiệu</string>
+    <string name="about_app_name">VCAM</string>
+    <string name="about_desc">Mô-đun camera ảo dựa trên framework Xposed</string>
+    <string name="support_title">Hỗ trợ</string>
+    <string name="support_github">Xem và gửi phản hồi trên GitHub</string>
+
+    <!-- Khác -->
+    <string name="config_migrated">Đã tự động chuyển cấu hình</string>
+
+    <!-- Thông báo -->
+    <string name="notif_content">Điều khiển VCAM trên thanh thông báo</string>
+    <string name="notif_action_prev">Mục trước</string>
+    <string name="notif_action_next">Mục tiếp theo</string>
+    <string name="notif_action_exit">Thoát</string>
+    <string name="notif_channel_name">Dịch vụ điều khiển VCAM</string>
+    <string name="notif_channel_desc">Hiển thị điều khiển chuyển video của VCAM</string>
+    <string name="select_video_from_gallery">Chọn video từ thư viện</string>
+</resources>
