@@ -24,6 +24,12 @@ public class MicrophoneHandler {
     private static String cachedAudioPath = null;
     private static int cachedAudioPos = 0;
 
+    // Throttled diagnostics: one log on first call, then every 100 calls per overload.
+    private static int byteRead3LogCount = 0;
+    private static int byteRead4LogCount = 0;
+    private static int shortRead3LogCount = 0;
+    private static int shortRead4LogCount = 0;
+
     public static void init(final XC_LoadPackage.LoadPackageParam lpparam) {
         // Hook AudioRecord.read — 拦截音频读取，实现静音/替换
         hookAudioRecordRead(lpparam);
@@ -90,6 +96,25 @@ public class MicrophoneHandler {
         }
     }
 
+    private static void logAudioRecordRead(String overload, int offset, int size, boolean hasAudio) {
+        try {
+            int count;
+            synchronized (MicrophoneHandler.class) {
+                if ("byte[]/3".equals(overload)) count = ++byteRead3LogCount;
+                else if ("byte[]/4".equals(overload)) count = ++byteRead4LogCount;
+                else if ("short[]/3".equals(overload)) count = ++shortRead3LogCount;
+                else count = ++shortRead4LogCount;
+            }
+            if (count == 1 || count % 100 == 0) {
+                XposedBridge.log("【VCAM】AudioRecord.read " + overload
+                        + " call=" + count + " offset=" + offset + " size=" + size
+                        + " audioData=" + (hasAudio ? "yes" : "no"));
+            }
+        } catch (Throwable ignored) {
+            // Diagnostic logging must never affect the hooked application.
+        }
+    }
+
     private static XC_MethodHook createByteArrayReadHook() {
         return new XC_MethodHook() {
             @Override
@@ -99,6 +124,8 @@ public class MicrophoneHandler {
                     byte[] buffer = (byte[]) param.args[0];
                     int offset = (Integer) param.args[1];
                     int size = (Integer) param.args[2];
+                    logAudioRecordRead("byte[]/" + param.args.length, offset, size,
+                            cachedAudioData != null && cachedAudioData.length > 0);
                     if (buffer == null || offset < 0 || size < 0 || offset > buffer.length
                             || size > buffer.length - offset) return;
 
@@ -134,6 +161,8 @@ public class MicrophoneHandler {
                     short[] buffer = (short[]) param.args[0];
                     int offset = (Integer) param.args[1];
                     int size = (Integer) param.args[2];
+                    logAudioRecordRead("short[]/" + param.args.length, offset, size,
+                            cachedAudioData != null && cachedAudioData.length > 0);
                     if (buffer == null || offset < 0 || size < 0 || offset > buffer.length
                             || size > buffer.length - offset) return;
 
