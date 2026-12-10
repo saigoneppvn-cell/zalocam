@@ -342,161 +342,237 @@ public class MicrophoneHandler {
     }
 
     private static void loadAudioDataIfNeeded() {
-        String mode = HookGuards.getConfig().getString(ConfigManager.KEY_MIC_HOOK_MODE, ConfigManager.MIC_MODE_MUTE);
-
-        // video_sync 模式：从视频提取音频轨道
-        if (ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
-            loadAudioFromVideo();
-            return;
-        }
-
-        String selectedAudio = HookGuards.getConfig().getString(ConfigManager.KEY_SELECTED_AUDIO, null);
-        String audioPath = (selectedAudio != null && !selectedAudio.isEmpty())
-                ? new File(ConfigManager.DEFAULT_CONFIG_DIR, selectedAudio).getAbsolutePath()
-                : ConfigManager.DEFAULT_CONFIG_DIR + "Mic.mp3";
-
-        if (audioPath.equals(cachedAudioPath) && cachedAudioData != null) return;
-        cachedAudioPath = audioPath;
-        cachedAudioPos = 0;
-
         try {
+            String mode = HookGuards.getConfig().getString(
+                    ConfigManager.KEY_MIC_HOOK_MODE, ConfigManager.MIC_MODE_MUTE);
+            if (ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
+                XposedBridge.log("【VCAM】Audio source mode=VIDEO_SYNC");
+                loadAudioFromVideo();
+                return;
+            }
+
+            String selectedAudio = HookGuards.getConfig().getString(
+                    ConfigManager.KEY_SELECTED_AUDIO, null);
+            String audioPath = (selectedAudio != null && !selectedAudio.trim().isEmpty())
+                    ? new File(ConfigManager.DEFAULT_CONFIG_DIR, selectedAudio).getAbsolutePath()
+                    : ConfigManager.DEFAULT_CONFIG_DIR + "Mic.mp3";
+
+            if (audioPath.equals(cachedAudioPath) && cachedAudioData != null
+                    && cachedAudioData.length > 0) {
+                logCachedAudioState("CACHE_HIT", mode, audioPath, cachedAudioData);
+                return;
+            }
+
             File audioFile = new File(audioPath);
-            if (!audioFile.exists()) {
-                // 尝试找目录中的任一音频文件
+            if (!audioFile.isFile()) {
                 File dir = new File(ConfigManager.DEFAULT_CONFIG_DIR);
                 File[] files = dir.listFiles((d, name) -> {
-                    String lower = name.toLowerCase();
-                    return lower.endsWith(".mp3") || lower.endsWith(".wav") || lower.endsWith(".aac")
-                            || lower.endsWith(".m4a") || lower.endsWith(".ogg") || lower.endsWith(".flac");
+                    String lower = name.toLowerCase(java.util.Locale.ROOT);
+                    return lower.endsWith(".mp3") || lower.endsWith(".wav")
+                            || lower.endsWith(".aac") || lower.endsWith(".m4a")
+                            || lower.endsWith(".ogg") || lower.endsWith(".flac");
                 });
                 if (files != null && files.length > 0) {
                     audioFile = files[0];
-                    cachedAudioPath = audioFile.getAbsolutePath();
-                } else {
-                    cachedAudioData = null;
-                    return;
+                    audioPath = audioFile.getAbsolutePath();
                 }
             }
 
-            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-            try (FileInputStream fis = new FileInputStream(audioFile)) {
-                byte[] buf = new byte[4096];
-                int read;
-                while ((read = fis.read(buf)) != -1) {
-                    bos.write(buf, 0, read);
-                }
-            }
-            cachedAudioData = bos.toByteArray();
-            XposedBridge.log("【VCAM】麦克风音频已加载: " + cachedAudioPath + " (" + cachedAudioData.length + " bytes)");
-        } catch (Exception e) {
-            XposedBridge.log("【VCAM】加载麦克风音频失败: " + e);
+            cachedAudioPath = audioPath;
+            cachedAudioPos = 0;
             cachedAudioData = null;
+
+            XposedBridge.log("【VCAM】Audio load start mode=" + mode + " source=" + audioPath);
+            if (!audioFile.isFile()) {
+                XposedBridge.log("【VCAM】Audio source missing/not-file: " + audioPath);
+                return;
+            }
+
+            cachedAudioData = decodeAudioToPcm(audioFile.getAbsolutePath());
+            if (cachedAudioData == null || cachedAudioData.length == 0) {
+                cachedAudioData = null;
+                XposedBridge.log("【VCAM】Audio decode produced no PCM; source rejected (no compressed-byte fallback): "
+                        + audioPath);
+                return;
+            }
+            cachedAudioPos = 0;
+            logCachedAudioState("LOAD_OK", mode, audioPath, cachedAudioData);
+        } catch (Throwable t) {
+            cachedAudioData = null;
+            cachedAudioPos = 0;
+            XposedBridge.log("【VCAM】loadAudioDataIfNeeded failed safely: " + t);
         }
     }
 
-    // 从当前视频文件提取音频轨道（video_sync 模式）
-    private static void loadAudioFromVideo() {
+    // Decode the selected compressed audio file to raw PCM before AudioRecord hooks consume it.
+    private static byte[] decodeAudioToPcm(String sourcePath) {
+        MediaExtractor extractor = null;
+        MediaCodec decoder = null;
+        java.io.ByteArrayOutputStream pcm = new java.io.ByteArrayOutputStream();
+        boolean inputEos = false;
+        boolean outputEos = false;
         try {
-            java.io.File videoFile = HookGuards.getVideoFile();
-            if (videoFile == null || !videoFile.exists()) {
-                cachedAudioData = null;
-                return;
-            }
-            String videoPath = videoFile.getAbsolutePath();
-            if (videoPath.equals(cachedAudioPath) && cachedAudioData != null) return;
-            cachedAudioPath = videoPath;
-            cachedAudioPos = 0;
+            extractor = new MediaExtractor();
+            extractor.setDataSource(sourcePath);
 
-            MediaExtractor extractor = new MediaExtractor();
-            extractor.setDataSource(videoPath);
-
-            // 查找音频轨道
             int audioTrack = -1;
+            MediaFormat audioFormat = null;
             for (int i = 0; i < extractor.getTrackCount(); i++) {
-                MediaFormat fmt = extractor.getTrackFormat(i);
-                String mime = fmt.getString(MediaFormat.KEY_MIME);
+                MediaFormat trackFormat = extractor.getTrackFormat(i);
+                String mime = trackFormat.getString(MediaFormat.KEY_MIME);
                 if (mime != null && mime.startsWith("audio/")) {
                     audioTrack = i;
+                    audioFormat = trackFormat;
                     break;
                 }
             }
-            if (audioTrack < 0) {
-                extractor.release();
+            if (audioTrack < 0 || audioFormat == null) {
+                XposedBridge.log("【VCAM】No audio track in source: " + sourcePath);
+                return null;
+            }
+
+            String mime = audioFormat.getString(MediaFormat.KEY_MIME);
+            extractor.selectTrack(audioTrack);
+            decoder = MediaCodec.createDecoderByType(mime);
+            decoder.configure(audioFormat, null, null, 0);
+            decoder.start();
+
+            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+            while (!outputEos) {
+                if (!inputEos) {
+                    int inputIndex = decoder.dequeueInputBuffer(10000);
+                    if (inputIndex >= 0) {
+                        ByteBuffer inputBuffer = decoder.getInputBuffer(inputIndex);
+                        if (inputBuffer == null) {
+                            decoder.queueInputBuffer(inputIndex, 0, 0, 0,
+                                    MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                            inputEos = true;
+                        } else {
+                            inputBuffer.clear();
+                            int sampleSize = extractor.readSampleData(inputBuffer, 0);
+                            if (sampleSize < 0) {
+                                decoder.queueInputBuffer(inputIndex, 0, 0, 0,
+                                        MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                                inputEos = true;
+                            } else {
+                                long presentationTimeUs = extractor.getSampleTime();
+                                decoder.queueInputBuffer(inputIndex, 0, sampleSize,
+                                        Math.max(0, presentationTimeUs), 0);
+                                extractor.advance();
+                            }
+                        }
+                    }
+                }
+
+                int outputIndex = decoder.dequeueOutputBuffer(info, 10000);
+                if (outputIndex >= 0) {
+                    ByteBuffer outputBuffer = decoder.getOutputBuffer(outputIndex);
+                    if (outputBuffer != null && info.size > 0) {
+                        int outputStart = Math.max(0, info.offset);
+                        int outputEnd = Math.min(outputBuffer.capacity(), outputStart + info.size);
+                        if (outputEnd > outputStart) {
+                            ByteBuffer chunk = outputBuffer.duplicate();
+                            chunk.position(outputStart);
+                            chunk.limit(outputEnd);
+                            byte[] bytes = new byte[chunk.remaining()];
+                            chunk.get(bytes);
+                            pcm.write(bytes, 0, bytes.length);
+                        }
+                    }
+                    if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                        outputEos = true;
+                    }
+                    decoder.releaseOutputBuffer(outputIndex, false);
+                } else if (outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    MediaFormat outputFormat = decoder.getOutputFormat();
+                    XposedBridge.log("【VCAM】Decoded PCM format: " + outputFormat);
+                }
+            }
+
+            byte[] result = pcm.toByteArray();
+            XposedBridge.log("【VCAM】PCM decode complete source=" + sourcePath
+                    + " bytes=" + result.length + " peakSample=" + calculatePcmPeak(result));
+            return result.length > 0 ? result : null;
+        } catch (Throwable t) {
+            XposedBridge.log("【VCAM】PCM decode failed source=" + sourcePath + ": " + t);
+            return null;
+        } finally {
+            try {
+                if (decoder != null) {
+                    try { decoder.stop(); } catch (Throwable ignored) {}
+                    try { decoder.release(); } catch (Throwable ignored) {}
+                }
+            } catch (Throwable ignored) {}
+            try {
+                if (extractor != null) extractor.release();
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    // Decode video_sync audio using the same PCM path; never feed compressed MP3/AAC bytes as PCM.
+    private static void loadAudioFromVideo() {
+        try {
+            File videoFile = HookGuards.getVideoFile();
+            if (videoFile == null || !videoFile.isFile()) {
                 cachedAudioData = null;
-                XposedBridge.log("【VCAM】视频无音频轨道，video_sync 回退到静音");
+                cachedAudioPos = 0;
+                cachedAudioPath = null;
+                XposedBridge.log("【VCAM】VIDEO_SYNC source video missing; no PCM loaded");
                 return;
             }
 
-            extractor.selectTrack(audioTrack);
-            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-            java.nio.ByteBuffer buf = java.nio.ByteBuffer.allocate(65536);
-            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-
-            // 尝试用 MediaCodec 解码音频为 PCM
-            MediaFormat fmt = extractor.getTrackFormat(audioTrack);
-            String mime = fmt.getString(MediaFormat.KEY_MIME);
-            MediaCodec decoder = null;
-            boolean sawOutputEOS = false;
-
-            try {
-                decoder = MediaCodec.createDecoderByType(mime);
-                decoder.configure(fmt, null, null, 0);
-                decoder.start();
-
-                while (!sawOutputEOS) {
-                    int inIdx = decoder.dequeueInputBuffer(10000);
-                    if (inIdx >= 0) {
-                        java.nio.ByteBuffer inBuf = decoder.getInputBuffer(inIdx);
-                        int sampleSize = extractor.readSampleData(inBuf, 0);
-                        if (sampleSize < 0) {
-                            decoder.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
-                        } else {
-                            long pts = extractor.getSampleTime();
-                            decoder.queueInputBuffer(inIdx, 0, sampleSize, pts, 0);
-                            extractor.advance();
-                        }
-                    }
-                    int outIdx = decoder.dequeueOutputBuffer(info, 10000);
-                    if (outIdx >= 0) {
-                        if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                            sawOutputEOS = true;
-                        }
-                        if (info.size > 0) {
-                            java.nio.ByteBuffer outBuf = decoder.getOutputBuffer(outIdx);
-                            byte[] chunk = new byte[info.size];
-                            outBuf.get(chunk);
-                            bos.write(chunk);
-                        }
-                        decoder.releaseOutputBuffer(outIdx, false);
-                    }
-                }
-            } catch (Exception e) {
-                XposedBridge.log("【VCAM】音频解码失败，尝试直接提取原始数据: " + e);
-                // 回退：直接读取原始压缩数据
-                extractor.seekTo(0, 0);
-                while (true) {
-                    buf.clear();
-                    int n = extractor.readSampleData(buf, 0);
-                    if (n < 0) break;
-                    byte[] chunk = new byte[n];
-                    buf.position(0);
-                    buf.get(chunk);
-                    bos.write(chunk);
-                    extractor.advance();
-                }
+            String videoPath = videoFile.getAbsolutePath();
+            if (videoPath.equals(cachedAudioPath) && cachedAudioData != null
+                    && cachedAudioData.length > 0) {
+                logCachedAudioState("VIDEO_CACHE_HIT", ConfigManager.MIC_MODE_VIDEO_SYNC,
+                        videoPath, cachedAudioData);
+                return;
             }
 
-            if (decoder != null) {
-                decoder.stop();
-                decoder.release();
-            }
-            extractor.release();
-
-            cachedAudioData = bos.toByteArray();
-            XposedBridge.log("【VCAM】video_sync 音频已提取: " + cachedAudioData.length + " bytes");
-        } catch (Exception e) {
-            XposedBridge.log("【VCAM】video_sync 提取音频失败: " + e);
+            cachedAudioPath = videoPath;
+            cachedAudioPos = 0;
             cachedAudioData = null;
+            XposedBridge.log("【VCAM】VIDEO_SYNC audio decode start source=" + videoPath);
+            cachedAudioData = decodeAudioToPcm(videoPath);
+            if (cachedAudioData == null || cachedAudioData.length == 0) {
+                cachedAudioData = null;
+                XposedBridge.log("【VCAM】VIDEO_SYNC found no decodable PCM audio track: " + videoPath);
+                return;
+            }
+            cachedAudioPos = 0;
+            logCachedAudioState("VIDEO_LOAD_OK", ConfigManager.MIC_MODE_VIDEO_SYNC,
+                    videoPath, cachedAudioData);
+        } catch (Throwable t) {
+            cachedAudioData = null;
+            cachedAudioPos = 0;
+            XposedBridge.log("【VCAM】loadAudioFromVideo failed safely: " + t);
+        }
+    }
+
+    private static int calculatePcmPeak(byte[] data) {
+        try {
+            if (data == null) return 0;
+            int peak = 0;
+            for (int i = 0; i + 1 < data.length; i += 2) {
+                int sample = (short) (((data[i + 1] & 0xFF) << 8) | (data[i] & 0xFF));
+                peak = Math.max(peak, Math.abs(sample));
+            }
+            return peak;
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    private static void logCachedAudioState(String event, String mode, String source, byte[] data) {
+        try {
+            XposedBridge.log("【VCAM】Audio cache " + event
+                    + " mode=" + mode
+                    + " source=" + source
+                    + " bytes=" + (data == null ? 0 : data.length)
+                    + " peakSample=" + calculatePcmPeak(data)
+                    + " readPos=" + cachedAudioPos);
+        } catch (Throwable ignored) {
+            // Diagnostics must never affect audio callbacks.
         }
     }
 
