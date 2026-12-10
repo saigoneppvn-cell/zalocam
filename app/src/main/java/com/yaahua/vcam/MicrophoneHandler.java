@@ -10,11 +10,15 @@ import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.media.MediaRecorder;
+import android.content.Context;
+import android.net.Uri;
+import android.os.ParcelFileDescriptor;
 import android.os.Environment;
 import android.widget.Toast;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 
@@ -30,6 +34,7 @@ public class MicrophoneHandler {
     private static int cachedAudioPos = 0;
     private static boolean audioLoadInProgress = false;
     private static String audioLoadRequestedKey = null;
+    private static long lastPcmImportAttemptMs = 0;
 
     // AudioRecord ByteBuffer overloads may delegate to one another on Android.
     // Process only the outermost read so one WebRTC frame consumes PCM exactly once.
@@ -461,10 +466,13 @@ public class MicrophoneHandler {
             if (!HookGuards.getConfig().getBoolean(ConfigManager.KEY_ENABLE_MIC_HOOK, false)) return;
             String mode = HookGuards.getConfig().getString(
                     ConfigManager.KEY_MIC_HOOK_MODE, ConfigManager.MIC_MODE_MUTE);
+            if (ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
+                requestPredecodedVideoPcmFromZaloCam();
+                return;
+            }
             final File source;
             if (ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
-                source = preparedVideoSource != null && preparedVideoSource.isFile()
-                        ? preparedVideoSource : HookGuards.getVideoFile();
+                return;
             } else {
                 String selectedAudio = HookGuards.getConfig().getString(
                         ConfigManager.KEY_SELECTED_AUDIO, null);
@@ -541,6 +549,81 @@ public class MicrophoneHandler {
             loader.start();
         } catch (Throwable t) {
             XposedBridge.log("【VCAM】requestAudioDataIfNeeded failed safely: " + t);
+        }
+    }
+
+    // Import PCM prepared by ZaloCam. This only transfers bytes; it never decodes or
+    // resamples on the WebRTC AudioRecord callback.
+    private static void requestPredecodedVideoPcmFromZaloCam() {
+        try {
+            String selectedPath = HookGuards.getConfig().getString(
+                    ConfigManager.KEY_SELECTED_VIDEO, null);
+            if (selectedPath == null || selectedPath.trim().isEmpty()) return;
+            File selectedVideo = new File(selectedPath);
+            if (!selectedVideo.isFile()) return;
+
+            String cacheName = selectedVideo.getName() + "." + selectedVideo.length()
+                    + "." + selectedVideo.lastModified() + ".pcm16k";
+            final String key = "video_sync_pcm|" + selectedVideo.getAbsolutePath()
+                    + "|" + selectedVideo.length() + "|" + selectedVideo.lastModified();
+            synchronized (MicrophoneHandler.class) {
+                if (key.equals(audioLoadRequestedKey)
+                        && (audioLoadInProgress || (cachedAudioData != null && cachedAudioData.length > 0))) return;
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (now - lastPcmImportAttemptMs < 750) return;
+                lastPcmImportAttemptMs = now;
+                audioLoadRequestedKey = key;
+                audioLoadInProgress = true;
+                cachedAudioPath = null;
+                cachedAudioData = null;
+                cachedAudioPos = 0;
+            }
+
+            Thread loader = new Thread(() -> {
+                byte[] imported = null;
+                try {
+                    Class<?> activityThread = XposedHelpers.findClass("android.app.ActivityThread", null);
+                    Object appObject = XposedHelpers.callStaticMethod(activityThread, "currentApplication");
+                    if (!(appObject instanceof Context)) throw new IllegalStateException("Zalo context unavailable");
+                    Context context = (Context) appObject;
+                    Uri uri = IpcContract.URI_PCM.buildUpon().appendPath(cacheName).build();
+                    try (ParcelFileDescriptor descriptor =
+                                 context.getContentResolver().openFileDescriptor(uri, "r")) {
+                        if (descriptor == null) throw new java.io.IOException("PCM provider returned no descriptor");
+                        try (FileInputStream input = new FileInputStream(descriptor.getFileDescriptor());
+                             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+                            byte[] buffer = new byte[32768];
+                            int count;
+                            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                            imported = output.toByteArray();
+                        }
+                    }
+                    if (imported == null || imported.length < 2 || (imported.length & 1) != 0) {
+                        throw new java.io.IOException("Invalid PCM payload");
+                    }
+                    XposedBridge.log("【VCAM】ZaloCam PCM received bytes=" + imported.length
+                            + " source=" + selectedVideo.getName());
+                } catch (Throwable t) {
+                    XposedBridge.log("【VCAM】ZaloCam PCM import failed: " + t);
+                } finally {
+                    synchronized (MicrophoneHandler.class) {
+                        if (key.equals(audioLoadRequestedKey)) {
+                            if (imported != null && imported.length >= 2 && (imported.length & 1) == 0) {
+                                cachedAudioPath = selectedVideo.getAbsolutePath();
+                                cachedAudioData = imported;
+                                cachedAudioPos = 0;
+                            } else {
+                                audioLoadRequestedKey = null;
+                            }
+                            audioLoadInProgress = false;
+                        }
+                    }
+                }
+            }, "VCAM-PcmImport");
+            loader.setDaemon(true);
+            loader.start();
+        } catch (Throwable t) {
+            XposedBridge.log("【VCAM】Predecoded PCM request failed safely: " + t);
         }
     }
 
