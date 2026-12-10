@@ -11,6 +11,7 @@ import android.widget.Toast;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.nio.ByteBuffer;
 import java.util.Arrays;
 
 import de.robv.android.xposed.XC_MethodHook;
@@ -29,6 +30,8 @@ public class MicrophoneHandler {
     private static int byteRead4LogCount = 0;
     private static int shortRead3LogCount = 0;
     private static int shortRead4LogCount = 0;
+    private static int byteBufferRead2LogCount = 0;
+    private static int byteBufferRead3LogCount = 0;
 
     public static void init(final XC_LoadPackage.LoadPackageParam lpparam) {
         // Hook AudioRecord.read — 拦截音频读取，实现静音/替换
@@ -89,6 +92,28 @@ public class MicrophoneHandler {
             XposedBridge.log("【VCAM】Không thể hook AudioRecord.read(short[], int, int, int), bỏ qua: " + t);
         }
 
+        // ByteBuffer read(ByteBuffer, int) — API có hỗ trợ thì đăng ký độc lập.
+        try {
+            XposedHelpers.findAndHookMethod(AudioRecord.class, "read",
+                    ByteBuffer.class, int.class, createByteBufferReadHook());
+            installed++;
+        } catch (NoSuchMethodError e) {
+            XposedBridge.log("【VCAM】AudioRecord.read(ByteBuffer, int) không khả dụng, bỏ qua");
+        } catch (Throwable t) {
+            XposedBridge.log("【VCAM】Không thể hook AudioRecord.read(ByteBuffer, int), bỏ qua: " + t);
+        }
+
+        // Một số phiên bản Android cung cấp thêm overload có readMode.
+        try {
+            XposedHelpers.findAndHookMethod(AudioRecord.class, "read",
+                    ByteBuffer.class, int.class, int.class, createByteBufferReadHook());
+            installed++;
+        } catch (NoSuchMethodError e) {
+            XposedBridge.log("【VCAM】AudioRecord.read(ByteBuffer, int, int) không khả dụng, bỏ qua");
+        } catch (Throwable t) {
+            XposedBridge.log("【VCAM】Không thể hook AudioRecord.read(ByteBuffer, int, int), bỏ qua: " + t);
+        }
+
         if (installed > 0) {
             XposedBridge.log("【VCAM】Microphone AudioRecord Hook 已安装: " + installed + " overload(s)");
         } else {
@@ -103,7 +128,10 @@ public class MicrophoneHandler {
                 if ("byte[]/3".equals(overload)) count = ++byteRead3LogCount;
                 else if ("byte[]/4".equals(overload)) count = ++byteRead4LogCount;
                 else if ("short[]/3".equals(overload)) count = ++shortRead3LogCount;
-                else count = ++shortRead4LogCount;
+                else if ("short[]/3".equals(overload)) count = ++shortRead3LogCount;
+                else if ("short[]/4".equals(overload)) count = ++shortRead4LogCount;
+                else if ("ByteBuffer/2".equals(overload)) count = ++byteBufferRead2LogCount;
+                else count = ++byteBufferRead3LogCount;
             }
             if (count == 1 || count % 100 == 0) {
                 XposedBridge.log("【VCAM】AudioRecord.read " + overload
@@ -113,6 +141,57 @@ public class MicrophoneHandler {
         } catch (Throwable ignored) {
             // Diagnostic logging must never affect the hooked application.
         }
+    }
+
+    private static XC_MethodHook createByteBufferReadHook() {
+        return new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                try {
+                    if (!HookGuards.getConfig().getBoolean(ConfigManager.KEY_ENABLE_MIC_HOOK, false)) return;
+
+                    ByteBuffer buffer = (ByteBuffer) param.args[0];
+                    int size = (Integer) param.args[1];
+                    int offset = buffer != null ? buffer.position() : -1;
+                    int capacity = buffer != null ? buffer.capacity() : 0;
+                    logAudioRecordRead("ByteBuffer/" + param.args.length, offset, size,
+                            cachedAudioData != null && cachedAudioData.length > 0);
+
+                    if (buffer == null || size < 0 || offset < 0
+                            || offset > buffer.limit() || size > buffer.remaining()) return;
+
+                    String mode = HookGuards.getConfig().getString(
+                            ConfigManager.KEY_MIC_HOOK_MODE, ConfigManager.MIC_MODE_MUTE);
+                    if (ConfigManager.MIC_MODE_MUTE.equals(mode)) {
+                        int end = offset + size;
+                        if (end > buffer.limit() || end > capacity) return;
+                        for (int i = 0; i < size; i++) buffer.put((byte) 0);
+                        param.setResult(size);
+                    } else if (ConfigManager.MIC_MODE_REPLACE.equals(mode)
+                            || ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
+                        loadAudioDataIfNeeded();
+                        if (cachedAudioData != null && cachedAudioData.length > 0) {
+                            if (cachedAudioPos >= cachedAudioData.length) cachedAudioPos = 0;
+                            int writable = Math.min(size, buffer.remaining());
+                            writable = Math.min(writable, buffer.limit() - buffer.position());
+                            if (writable <= 0) return;
+                            int copyLen = Math.min(writable, cachedAudioData.length - cachedAudioPos);
+                            if (copyLen <= 0) {
+                                cachedAudioPos = 0;
+                                copyLen = Math.min(writable, cachedAudioData.length);
+                            }
+                            if (copyLen > 0) {
+                                buffer.put(cachedAudioData, cachedAudioPos, copyLen);
+                                cachedAudioPos += copyLen;
+                                param.setResult(copyLen);
+                            }
+                        }
+                    }
+                } catch (Throwable t) {
+                    XposedBridge.log("【VCAM】AudioRecord ByteBuffer callback bỏ qua lỗi: " + t);
+                }
+            }
+        };
     }
 
     private static XC_MethodHook createByteArrayReadHook() {
