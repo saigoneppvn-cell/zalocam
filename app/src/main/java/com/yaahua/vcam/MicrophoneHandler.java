@@ -398,19 +398,19 @@ public class MicrophoneHandler {
                 }
                 audioLoadRequestedKey = key;
                 audioLoadInProgress = true;
+                // Do not leak the previous source while a new source is being decoded.
+                cachedAudioPath = null;
+                cachedAudioData = null;
+                cachedAudioPos = 0;
             }
 
             Thread loader = new Thread(() -> {
+                byte[] decoded = null;
                 try {
                     XposedBridge.log("【VCAM】Audio background load start mode=" + mode + " source=" + path);
-                    byte[] decoded = decodeAudioToPcm16kMono(path);
-                    synchronized (MicrophoneHandler.class) {
-                        cachedAudioPath = path;
-                        cachedAudioData = decoded != null && decoded.length > 0 ? decoded : null;
-                        cachedAudioPos = 0;
-                    }
+                    decoded = decodeAudioToPcm16kMono(path);
                     if (decoded != null && decoded.length > 0) {
-                        logCachedAudioState("BACKGROUND_LOAD_OK", mode, path, decoded);
+                        logCachedAudioState("BACKGROUND_DECODE_OK", mode, path, decoded);
                     } else {
                         XposedBridge.log("【VCAM】Audio background load failed; original microphone remains active: " + path);
                     }
@@ -418,7 +418,18 @@ public class MicrophoneHandler {
                     XposedBridge.log("【VCAM】Audio background loader failed safely: " + t);
                 } finally {
                     synchronized (MicrophoneHandler.class) {
-                        audioLoadInProgress = false;
+                        // A stale decode must never overwrite a newer selected source.
+                        if (key.equals(audioLoadRequestedKey)) {
+                            cachedAudioPath = path;
+                            cachedAudioData = decoded != null && decoded.length > 0 ? decoded : null;
+                            cachedAudioPos = 0;
+                            audioLoadInProgress = false;
+                        }
+                    }
+                    if (decoded != null && decoded.length > 0) {
+                        XposedBridge.log("【VCAM】Audio background publish keyCurrent="
+                                + key.equals(audioLoadRequestedKey) + " bytes=" + decoded.length
+                                + " peakSample=" + calculatePcmPeak(decoded));
                     }
                 }
             }, "VCAM-AudioDecode");
