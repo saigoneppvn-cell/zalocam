@@ -200,22 +200,24 @@ public class MicrophoneHandler {
                             } else if (ConfigManager.MIC_MODE_REPLACE.equals(mode)
                                     || ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
                                 requestAudioDataIfNeeded();
+                                // Overwrite every byte returned by AudioRecord so physical-mic samples never leak.
+                                while (target.hasRemaining()) target.put((byte) 0);
                                 synchronized (MicrophoneHandler.class) {
                                     byte[] audio = cachedAudioData;
                                     if (audio != null && audio.length > 0) {
-                                        if (cachedAudioPos >= audio.length) cachedAudioPos = 0;
-                                        int copyLen = Math.min(safeLimit, audio.length - cachedAudioPos);
-                                        if (copyLen <= 0) {
-                                            cachedAudioPos = 0;
-                                            copyLen = Math.min(safeLimit, audio.length);
-                                        }
-                                        if (copyLen > 0) {
+                                        target.position(posBefore);
+                                        target.limit(posBefore + safeLimit);
+                                        int remaining = safeLimit;
+                                        while (remaining > 0) {
+                                            if (cachedAudioPos >= audio.length) cachedAudioPos = 0;
+                                            int copyLen = Math.min(remaining, audio.length - cachedAudioPos);
                                             target.put(audio, cachedAudioPos, copyLen);
                                             cachedAudioPos += copyLen;
-                                            written = copyLen;
+                                            remaining -= copyLen;
                                         }
                                     }
                                 }
+                                written = safeLimit;
                             }
 
                             if (written > 0) {
@@ -285,18 +287,25 @@ public class MicrophoneHandler {
                     } else if (ConfigManager.MIC_MODE_REPLACE.equals(mode)
                             || ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
                         requestAudioDataIfNeeded();
+                        // Silence physical microphone while the video PCM cache is not ready.
+                        Arrays.fill(buffer, offset, offset + size, (byte) 0);
                         synchronized (MicrophoneHandler.class) {
                             byte[] audio = cachedAudioData;
                             if (audio != null && audio.length > 0) {
-                                if (cachedAudioPos >= audio.length) cachedAudioPos = 0;
-                                int copyLen = Math.min(size, audio.length - cachedAudioPos);
-                                if (copyLen > 0) {
-                                    System.arraycopy(audio, cachedAudioPos, buffer, offset, copyLen);
+                                int remaining = size;
+                                int destination = offset;
+                                while (remaining > 0) {
+                                    if (cachedAudioPos >= audio.length) cachedAudioPos = 0;
+                                    int copyLen = Math.min(remaining, audio.length - cachedAudioPos);
+                                    System.arraycopy(audio, cachedAudioPos, buffer, destination, copyLen);
                                     cachedAudioPos += copyLen;
-                                    param.setResult(copyLen);
+                                    destination += copyLen;
+                                    remaining -= copyLen;
                                 }
                             }
                         }
+                        // Keep AudioRecord's read length unchanged; output is video PCM or silence only.
+                        param.setResult(size);
                     }
                 } catch (Throwable t) {
                     XposedBridge.log("【VCAM】AudioRecord byte[] callback bỏ qua lỗi: " + t);
@@ -327,25 +336,22 @@ public class MicrophoneHandler {
                     } else if (ConfigManager.MIC_MODE_REPLACE.equals(mode)
                             || ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
                         requestAudioDataIfNeeded();
+                        // Silence physical microphone while the video PCM cache is not ready.
+                        Arrays.fill(buffer, offset, offset + size, (short) 0);
                         synchronized (MicrophoneHandler.class) {
                             byte[] audio = cachedAudioData;
                             if (audio != null && audio.length >= 2) {
-                                int remaining = (audio.length - cachedAudioPos) / 2;
-                                if (remaining <= 0) {
-                                    cachedAudioPos = 0;
-                                    remaining = audio.length / 2;
-                                }
-                                int copyLen = Math.min(size, remaining);
-                                for (int i = 0; i < copyLen; i++) {
-                                    int idx = cachedAudioPos + i * 2;
+                                for (int i = 0; i < size; i++) {
+                                    if (cachedAudioPos + 1 >= audio.length) cachedAudioPos = 0;
                                     buffer[offset + i] = (short) (
-                                            ((audio[idx + 1] & 0xFF) << 8)
-                                                    | (audio[idx] & 0xFF));
+                                            ((audio[cachedAudioPos + 1] & 0xFF) << 8)
+                                                    | (audio[cachedAudioPos] & 0xFF));
+                                    cachedAudioPos += 2;
                                 }
-                                cachedAudioPos += copyLen * 2;
-                                if (copyLen > 0) param.setResult(copyLen);
                             }
                         }
+                        // Keep AudioRecord's read length unchanged; output is video PCM or silence only.
+                        param.setResult(size);
                     }
                 } catch (Throwable t) {
                     XposedBridge.log("【VCAM】AudioRecord short[] callback bỏ qua lỗi: " + t);
@@ -382,7 +388,7 @@ public class MicrophoneHandler {
             }
 
             if (source == null || !source.isFile()) {
-                XposedBridge.log("【VCAM】Audio source missing; keep original microphone audio");
+                XposedBridge.log("【VCAM】Audio source missing; physical microphone suppressed with silence");
                 return;
             }
             final String path = source.getAbsolutePath();
