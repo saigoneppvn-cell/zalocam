@@ -21,9 +21,11 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 public class MicrophoneHandler {
 
-    private static byte[] cachedAudioData = null;
-    private static String cachedAudioPath = null;
+    private static volatile byte[] cachedAudioData = null;
+    private static volatile String cachedAudioPath = null;
     private static int cachedAudioPos = 0;
+    private static boolean audioLoadInProgress = false;
+    private static String audioLoadRequestedKey = null;
 
     // Throttled diagnostics: one log on first call, then every 100 calls per overload.
     private static int byteRead3LogCount = 0;
@@ -197,18 +199,21 @@ public class MicrophoneHandler {
                                 written = safeLimit;
                             } else if (ConfigManager.MIC_MODE_REPLACE.equals(mode)
                                     || ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
-                                loadAudioDataIfNeeded();
-                                if (cachedAudioData != null && cachedAudioData.length > 0) {
-                                    if (cachedAudioPos >= cachedAudioData.length) cachedAudioPos = 0;
-                                    int copyLen = Math.min(safeLimit, cachedAudioData.length - cachedAudioPos);
-                                    if (copyLen <= 0) {
-                                        cachedAudioPos = 0;
-                                        copyLen = Math.min(safeLimit, cachedAudioData.length);
-                                    }
-                                    if (copyLen > 0) {
-                                        target.put(cachedAudioData, cachedAudioPos, copyLen);
-                                        cachedAudioPos += copyLen;
-                                        written = copyLen;
+                                requestAudioDataIfNeeded();
+                                synchronized (MicrophoneHandler.class) {
+                                    byte[] audio = cachedAudioData;
+                                    if (audio != null && audio.length > 0) {
+                                        if (cachedAudioPos >= audio.length) cachedAudioPos = 0;
+                                        int copyLen = Math.min(safeLimit, audio.length - cachedAudioPos);
+                                        if (copyLen <= 0) {
+                                            cachedAudioPos = 0;
+                                            copyLen = Math.min(safeLimit, audio.length);
+                                        }
+                                        if (copyLen > 0) {
+                                            target.put(audio, cachedAudioPos, copyLen);
+                                            cachedAudioPos += copyLen;
+                                            written = copyLen;
+                                        }
                                     }
                                 }
                             }
@@ -279,13 +284,18 @@ public class MicrophoneHandler {
                         param.setResult(size);
                     } else if (ConfigManager.MIC_MODE_REPLACE.equals(mode)
                             || ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
-                        loadAudioDataIfNeeded();
-                        if (cachedAudioData != null && cachedAudioData.length > 0) {
-                            if (cachedAudioPos >= cachedAudioData.length) cachedAudioPos = 0;
-                            int copyLen = Math.min(size, cachedAudioData.length - cachedAudioPos);
-                            System.arraycopy(cachedAudioData, cachedAudioPos, buffer, offset, copyLen);
-                            cachedAudioPos += copyLen;
-                            param.setResult(copyLen);
+                        requestAudioDataIfNeeded();
+                        synchronized (MicrophoneHandler.class) {
+                            byte[] audio = cachedAudioData;
+                            if (audio != null && audio.length > 0) {
+                                if (cachedAudioPos >= audio.length) cachedAudioPos = 0;
+                                int copyLen = Math.min(size, audio.length - cachedAudioPos);
+                                if (copyLen > 0) {
+                                    System.arraycopy(audio, cachedAudioPos, buffer, offset, copyLen);
+                                    cachedAudioPos += copyLen;
+                                    param.setResult(copyLen);
+                                }
+                            }
                         }
                     }
                 } catch (Throwable t) {
@@ -316,22 +326,25 @@ public class MicrophoneHandler {
                         param.setResult(size);
                     } else if (ConfigManager.MIC_MODE_REPLACE.equals(mode)
                             || ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
-                        loadAudioDataIfNeeded();
-                        if (cachedAudioData != null && cachedAudioData.length >= 2) {
-                            int remaining = (cachedAudioData.length - cachedAudioPos) / 2;
-                            if (remaining <= 0) {
-                                cachedAudioPos = 0;
-                                remaining = cachedAudioData.length / 2;
+                        requestAudioDataIfNeeded();
+                        synchronized (MicrophoneHandler.class) {
+                            byte[] audio = cachedAudioData;
+                            if (audio != null && audio.length >= 2) {
+                                int remaining = (audio.length - cachedAudioPos) / 2;
+                                if (remaining <= 0) {
+                                    cachedAudioPos = 0;
+                                    remaining = audio.length / 2;
+                                }
+                                int copyLen = Math.min(size, remaining);
+                                for (int i = 0; i < copyLen; i++) {
+                                    int idx = cachedAudioPos + i * 2;
+                                    buffer[offset + i] = (short) (
+                                            ((audio[idx + 1] & 0xFF) << 8)
+                                                    | (audio[idx] & 0xFF));
+                                }
+                                cachedAudioPos += copyLen * 2;
+                                if (copyLen > 0) param.setResult(copyLen);
                             }
-                            int copyLen = Math.min(size, remaining);
-                            for (int i = 0; i < copyLen; i++) {
-                                int idx = cachedAudioPos + i * 2;
-                                buffer[offset + i] = (short) (
-                                        ((cachedAudioData[idx + 1] & 0xFF) << 8)
-                                                | (cachedAudioData[idx] & 0xFF));
-                            }
-                            cachedAudioPos += copyLen * 2;
-                            param.setResult(copyLen);
                         }
                     }
                 } catch (Throwable t) {
@@ -341,76 +354,91 @@ public class MicrophoneHandler {
         };
     }
 
-    private static void loadAudioDataIfNeeded() {
+    // Schedule decoding off the WebRTC AudioRecord callback thread.
+    private static void requestAudioDataIfNeeded() {
         try {
             String mode = HookGuards.getConfig().getString(
                     ConfigManager.KEY_MIC_HOOK_MODE, ConfigManager.MIC_MODE_MUTE);
+            final File source;
             if (ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
-                XposedBridge.log("【VCAM】Audio source mode=VIDEO_SYNC");
-                loadAudioFromVideo();
-                return;
-            }
-
-            String selectedAudio = HookGuards.getConfig().getString(
-                    ConfigManager.KEY_SELECTED_AUDIO, null);
-            String audioPath = (selectedAudio != null && !selectedAudio.trim().isEmpty())
-                    ? new File(ConfigManager.DEFAULT_CONFIG_DIR, selectedAudio).getAbsolutePath()
-                    : ConfigManager.DEFAULT_CONFIG_DIR + "Mic.mp3";
-
-            if (audioPath.equals(cachedAudioPath) && cachedAudioData != null
-                    && cachedAudioData.length > 0) {
-                logCachedAudioState("CACHE_HIT", mode, audioPath, cachedAudioData);
-                return;
-            }
-
-            File audioFile = new File(audioPath);
-            if (!audioFile.isFile()) {
-                File dir = new File(ConfigManager.DEFAULT_CONFIG_DIR);
-                File[] files = dir.listFiles((d, name) -> {
-                    String lower = name.toLowerCase(java.util.Locale.ROOT);
-                    return lower.endsWith(".mp3") || lower.endsWith(".wav")
-                            || lower.endsWith(".aac") || lower.endsWith(".m4a")
-                            || lower.endsWith(".ogg") || lower.endsWith(".flac");
-                });
-                if (files != null && files.length > 0) {
-                    audioFile = files[0];
-                    audioPath = audioFile.getAbsolutePath();
+                source = HookGuards.getVideoFile();
+            } else {
+                String selectedAudio = HookGuards.getConfig().getString(
+                        ConfigManager.KEY_SELECTED_AUDIO, null);
+                File selected = (selectedAudio != null && !selectedAudio.trim().isEmpty())
+                        ? new File(ConfigManager.DEFAULT_CONFIG_DIR, selectedAudio)
+                        : new File(ConfigManager.DEFAULT_CONFIG_DIR, "Mic.mp3");
+                if (!selected.isFile()) {
+                    File dir = new File(ConfigManager.DEFAULT_CONFIG_DIR);
+                    File[] files = dir.listFiles((d, name) -> {
+                        String lower = name.toLowerCase(java.util.Locale.ROOT);
+                        return lower.endsWith(".mp3") || lower.endsWith(".wav")
+                                || lower.endsWith(".aac") || lower.endsWith(".m4a")
+                                || lower.endsWith(".ogg") || lower.endsWith(".flac");
+                    });
+                    if (files != null && files.length > 0) selected = files[0];
                 }
+                source = selected;
             }
 
-            cachedAudioPath = audioPath;
-            cachedAudioPos = 0;
-            cachedAudioData = null;
-
-            XposedBridge.log("【VCAM】Audio load start mode=" + mode + " source=" + audioPath);
-            if (!audioFile.isFile()) {
-                XposedBridge.log("【VCAM】Audio source missing/not-file: " + audioPath);
+            if (source == null || !source.isFile()) {
+                XposedBridge.log("【VCAM】Audio source missing; keep original microphone audio");
                 return;
             }
-
-            cachedAudioData = decodeAudioToPcm(audioFile.getAbsolutePath());
-            if (cachedAudioData == null || cachedAudioData.length == 0) {
-                cachedAudioData = null;
-                XposedBridge.log("【VCAM】Audio decode produced no PCM; source rejected (no compressed-byte fallback): "
-                        + audioPath);
-                return;
+            final String path = source.getAbsolutePath();
+            final String key = mode + "|" + path + "|" + source.length() + "|" + source.lastModified();
+            synchronized (MicrophoneHandler.class) {
+                if (key.equals(audioLoadRequestedKey)
+                        && (audioLoadInProgress || (cachedAudioData != null && cachedAudioData.length > 0))) {
+                    return;
+                }
+                if (key.equals(audioLoadRequestedKey) && !audioLoadInProgress
+                        && (cachedAudioData == null || cachedAudioData.length == 0)) {
+                    return; // Do not repeatedly decode a failed source on every audio callback.
+                }
+                audioLoadRequestedKey = key;
+                audioLoadInProgress = true;
             }
-            cachedAudioPos = 0;
-            logCachedAudioState("LOAD_OK", mode, audioPath, cachedAudioData);
+
+            Thread loader = new Thread(() -> {
+                try {
+                    XposedBridge.log("【VCAM】Audio background load start mode=" + mode + " source=" + path);
+                    byte[] decoded = decodeAudioToPcm16kMono(path);
+                    synchronized (MicrophoneHandler.class) {
+                        cachedAudioPath = path;
+                        cachedAudioData = decoded != null && decoded.length > 0 ? decoded : null;
+                        cachedAudioPos = 0;
+                    }
+                    if (decoded != null && decoded.length > 0) {
+                        logCachedAudioState("BACKGROUND_LOAD_OK", mode, path, decoded);
+                    } else {
+                        XposedBridge.log("【VCAM】Audio background load failed; original microphone remains active: " + path);
+                    }
+                } catch (Throwable t) {
+                    XposedBridge.log("【VCAM】Audio background loader failed safely: " + t);
+                } finally {
+                    synchronized (MicrophoneHandler.class) {
+                        audioLoadInProgress = false;
+                    }
+                }
+            }, "VCAM-AudioDecode");
+            loader.setDaemon(true);
+            loader.start();
         } catch (Throwable t) {
-            cachedAudioData = null;
-            cachedAudioPos = 0;
-            XposedBridge.log("【VCAM】loadAudioDataIfNeeded failed safely: " + t);
+            XposedBridge.log("【VCAM】requestAudioDataIfNeeded failed safely: " + t);
         }
     }
 
-    // Decode the selected compressed audio file to raw PCM before AudioRecord hooks consume it.
-    private static byte[] decodeAudioToPcm(String sourcePath) {
+    // Decode a media audio track and normalize it to WebRTC's 16 kHz, mono, signed PCM16.
+    private static byte[] decodeAudioToPcm16kMono(String sourcePath) {
         MediaExtractor extractor = null;
         MediaCodec decoder = null;
         java.io.ByteArrayOutputStream pcm = new java.io.ByteArrayOutputStream();
         boolean inputEos = false;
         boolean outputEos = false;
+        int outputSampleRate = 0;
+        int outputChannels = 0;
+        int outputPcmEncoding = 2; // AudioFormat.ENCODING_PCM_16BIT
         try {
             extractor = new MediaExtractor();
             extractor.setDataSource(sourcePath);
@@ -430,6 +458,11 @@ public class MicrophoneHandler {
                 XposedBridge.log("【VCAM】No audio track in source: " + sourcePath);
                 return null;
             }
+
+            outputSampleRate = audioFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)
+                    ? audioFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE) : 0;
+            outputChannels = audioFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)
+                    ? audioFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT) : 0;
 
             String mime = audioFormat.getString(MediaFormat.KEY_MIME);
             extractor.selectTrack(audioTrack);
@@ -455,9 +488,8 @@ public class MicrophoneHandler {
                                         MediaCodec.BUFFER_FLAG_END_OF_STREAM);
                                 inputEos = true;
                             } else {
-                                long presentationTimeUs = extractor.getSampleTime();
-                                decoder.queueInputBuffer(inputIndex, 0, sampleSize,
-                                        Math.max(0, presentationTimeUs), 0);
+                                long pts = extractor.getSampleTime();
+                                decoder.queueInputBuffer(inputIndex, 0, sampleSize, Math.max(0, pts), 0);
                                 extractor.advance();
                             }
                         }
@@ -479,20 +511,31 @@ public class MicrophoneHandler {
                             pcm.write(bytes, 0, bytes.length);
                         }
                     }
-                    if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                        outputEos = true;
-                    }
+                    if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputEos = true;
                     decoder.releaseOutputBuffer(outputIndex, false);
                 } else if (outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    MediaFormat outputFormat = decoder.getOutputFormat();
-                    XposedBridge.log("【VCAM】Decoded PCM format: " + outputFormat);
+                    MediaFormat out = decoder.getOutputFormat();
+                    if (out.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                        outputSampleRate = out.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+                    }
+                    if (out.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                        outputChannels = out.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
+                    }
+                    if (out.containsKey("pcm-encoding")) outputPcmEncoding = out.getInteger("pcm-encoding");
+                    XposedBridge.log("【VCAM】Decoded PCM format: " + out);
                 }
             }
 
-            byte[] result = pcm.toByteArray();
+            byte[] decoded = pcm.toByteArray();
+            byte[] normalized = convertTo16kMonoPcm16(decoded, outputSampleRate, outputChannels, outputPcmEncoding);
             XposedBridge.log("【VCAM】PCM decode complete source=" + sourcePath
-                    + " bytes=" + result.length + " peakSample=" + calculatePcmPeak(result));
-            return result.length > 0 ? result : null;
+                    + " sourceBytes=" + decoded.length
+                    + " sourceRate=" + outputSampleRate
+                    + " sourceChannels=" + outputChannels
+                    + " pcmEncoding=" + outputPcmEncoding
+                    + " outputBytes=" + (normalized == null ? 0 : normalized.length)
+                    + " outputRate=16000 outputChannels=1 peakSample=" + calculatePcmPeak(normalized));
+            return normalized;
         } catch (Throwable t) {
             XposedBridge.log("【VCAM】PCM decode failed source=" + sourcePath + ": " + t);
             return null;
@@ -509,43 +552,54 @@ public class MicrophoneHandler {
         }
     }
 
-    // Decode video_sync audio using the same PCM path; never feed compressed MP3/AAC bytes as PCM.
-    private static void loadAudioFromVideo() {
+    // Supports decoder PCM16, PCM8 and PCM float output; downmixes then linearly resamples.
+    private static byte[] convertTo16kMonoPcm16(byte[] input, int sampleRate, int channels, int encoding) {
         try {
-            File videoFile = HookGuards.getVideoFile();
-            if (videoFile == null || !videoFile.isFile()) {
-                cachedAudioData = null;
-                cachedAudioPos = 0;
-                cachedAudioPath = null;
-                XposedBridge.log("【VCAM】VIDEO_SYNC source video missing; no PCM loaded");
-                return;
+            if (input == null || input.length == 0 || sampleRate <= 0 || channels <= 0) return null;
+            int bytesPerSample = encoding == 4 ? 4 : (encoding == 3 ? 1 : 2);
+            int frameSize = bytesPerSample * channels;
+            int frames = input.length / frameSize;
+            if (frames <= 0) return null;
+
+            short[] mono = new short[frames];
+            for (int frame = 0; frame < frames; frame++) {
+                double sum = 0;
+                int base = frame * frameSize;
+                for (int channel = 0; channel < channels; channel++) {
+                    int offset = base + channel * bytesPerSample;
+                    double sample;
+                    if (encoding == 4) {
+                        int bits = (input[offset] & 0xFF) | ((input[offset + 1] & 0xFF) << 8)
+                                | ((input[offset + 2] & 0xFF) << 16) | (input[offset + 3] << 24);
+                        sample = Float.intBitsToFloat(bits);
+                        if (Double.isNaN(sample) || Double.isInfinite(sample)) sample = 0;
+                        sample = Math.max(-1.0, Math.min(1.0, sample)) * 32767.0;
+                    } else if (encoding == 3) {
+                        sample = ((input[offset] & 0xFF) - 128) << 8;
+                    } else {
+                        sample = (short) (((input[offset + 1] & 0xFF) << 8) | (input[offset] & 0xFF));
+                    }
+                    sum += sample;
+                }
+                mono[frame] = (short) Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, Math.round(sum / channels)));
             }
 
-            String videoPath = videoFile.getAbsolutePath();
-            if (videoPath.equals(cachedAudioPath) && cachedAudioData != null
-                    && cachedAudioData.length > 0) {
-                logCachedAudioState("VIDEO_CACHE_HIT", ConfigManager.MIC_MODE_VIDEO_SYNC,
-                        videoPath, cachedAudioData);
-                return;
+            int outputFrames = Math.max(1, (int) (((long) frames * 16000L) / sampleRate));
+            byte[] output = new byte[outputFrames * 2];
+            for (int i = 0; i < outputFrames; i++) {
+                double sourcePosition = ((double) i * sampleRate) / 16000.0;
+                int left = Math.min(frames - 1, (int) sourcePosition);
+                int right = Math.min(frames - 1, left + 1);
+                double fraction = sourcePosition - left;
+                int sample = (int) Math.round(mono[left] * (1.0 - fraction) + mono[right] * fraction);
+                sample = Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, sample));
+                output[i * 2] = (byte) (sample & 0xFF);
+                output[i * 2 + 1] = (byte) ((sample >> 8) & 0xFF);
             }
-
-            cachedAudioPath = videoPath;
-            cachedAudioPos = 0;
-            cachedAudioData = null;
-            XposedBridge.log("【VCAM】VIDEO_SYNC audio decode start source=" + videoPath);
-            cachedAudioData = decodeAudioToPcm(videoPath);
-            if (cachedAudioData == null || cachedAudioData.length == 0) {
-                cachedAudioData = null;
-                XposedBridge.log("【VCAM】VIDEO_SYNC found no decodable PCM audio track: " + videoPath);
-                return;
-            }
-            cachedAudioPos = 0;
-            logCachedAudioState("VIDEO_LOAD_OK", ConfigManager.MIC_MODE_VIDEO_SYNC,
-                    videoPath, cachedAudioData);
+            return output;
         } catch (Throwable t) {
-            cachedAudioData = null;
-            cachedAudioPos = 0;
-            XposedBridge.log("【VCAM】loadAudioFromVideo failed safely: " + t);
+            XposedBridge.log("【VCAM】PCM resample/downmix failed safely: " + t);
+            return null;
         }
     }
 
