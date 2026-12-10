@@ -296,6 +296,9 @@ public class MicrophoneHandler {
                                 synchronized (MicrophoneHandler.class) {
                                     byte[] audio = cachedAudioData;
                                     if (audio != null && audio.length > 0) {
+                                        if (ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
+                                            cachedAudioPos = getVideoSynchronizedAudioPosition(audio, cachedAudioPos);
+                                        }
                                         target.position(posBefore);
                                         target.limit(posBefore + safeLimit);
                                         int remaining = safeLimit;
@@ -383,6 +386,9 @@ public class MicrophoneHandler {
                         synchronized (MicrophoneHandler.class) {
                             byte[] audio = cachedAudioData;
                             if (audio != null && audio.length > 0) {
+                                if (ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
+                                    cachedAudioPos = getVideoSynchronizedAudioPosition(audio, cachedAudioPos);
+                                }
                                 int remaining = size;
                                 int destination = offset;
                                 while (remaining > 0) {
@@ -432,6 +438,9 @@ public class MicrophoneHandler {
                         synchronized (MicrophoneHandler.class) {
                             byte[] audio = cachedAudioData;
                             if (audio != null && audio.length >= 2) {
+                                if (ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
+                                    cachedAudioPos = getVideoSynchronizedAudioPosition(audio, cachedAudioPos);
+                                }
                                 for (int i = 0; i < size; i++) {
                                     if (cachedAudioPos + 1 >= audio.length) cachedAudioPos = 0;
                                     buffer[offset + i] = (short) (
@@ -449,6 +458,48 @@ public class MicrophoneHandler {
                 }
             }
         };
+    }
+
+    // Re-anchor each injected PCM buffer to the live video playback clock.
+    // This prevents accumulated drift on long clips and starts at the currently
+    // displayed video position if AudioRecord begins late.
+    private static int getVideoSynchronizedAudioPosition(byte[] audio, int fallbackPosition) {
+        if (audio == null || audio.length < 2) return 0;
+        long positionMs = -1;
+        try {
+            android.media.MediaPlayer[] players = new android.media.MediaPlayer[] {
+                    SharedState.c2_player, SharedState.c2_player_1,
+                    SharedState.mMediaPlayer, SharedState.mplayer1
+            };
+            for (android.media.MediaPlayer player : players) {
+                if (player != null) {
+                    try {
+                        if (player.isPlaying()) {
+                            positionMs = Math.max(0, player.getCurrentPosition());
+                            break;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            if (positionMs < 0) {
+                VideoToFrames decoder = SharedState.c2_hw_decode_obj != null
+                        ? SharedState.c2_hw_decode_obj
+                        : (SharedState.hw_decode_obj != null
+                            ? SharedState.hw_decode_obj : SharedState.c2_hw_decode_obj_1);
+                if (decoder != null && !decoder.isPaused()) {
+                    positionMs = Math.max(0, decoder.getCurrentPositionMs());
+                }
+            }
+        } catch (Throwable t) {
+            XposedBridge.log("【VCAM】Video clock read failed; keep sequential PCM cursor: " + t);
+        }
+        if (positionMs < 0) {
+            return Math.max(0, Math.min(audio.length - 2, fallbackPosition & ~1));
+        }
+        // 16 kHz mono PCM16 = 32 bytes per millisecond.
+        long bytePosition = (positionMs * 32L) % audio.length;
+        return (int) (bytePosition & ~1L);
     }
 
     // Schedule decoding off the WebRTC AudioRecord callback thread.
