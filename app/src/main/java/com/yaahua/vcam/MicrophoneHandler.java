@@ -31,6 +31,13 @@ public class MicrophoneHandler {
     private static boolean audioLoadInProgress = false;
     private static String audioLoadRequestedKey = null;
 
+    // Video-sync state: anchor once when PCM first becomes available, then
+    // make small periodic clock corrections instead of jumping on every read.
+    private static boolean videoSyncPositionInitialized = false;
+    private static long videoSyncLastCheckNs = 0L;
+    private static final long VIDEO_SYNC_CHECK_INTERVAL_NS = 250_000_000L;
+    private static final int VIDEO_SYNC_CORRECTION_THRESHOLD_BYTES = 1024; // 32 ms at 16 kHz mono PCM16
+
     // AudioRecord ByteBuffer overloads may delegate to one another on Android.
     // Process only the outermost read so one WebRTC frame consumes PCM exactly once.
     private static final ThreadLocal<Integer> byteBufferReadDepth = new ThreadLocal<>();
@@ -296,6 +303,9 @@ public class MicrophoneHandler {
                                 synchronized (MicrophoneHandler.class) {
                                     byte[] audio = cachedAudioData;
                                     if (audio != null && audio.length > 0) {
+                                        if (ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
+                                            synchronizeVideoSyncCursor(audio);
+                                        }
                                         target.position(posBefore);
                                         target.limit(posBefore + safeLimit);
                                         int remaining = safeLimit;
@@ -383,6 +393,9 @@ public class MicrophoneHandler {
                         synchronized (MicrophoneHandler.class) {
                             byte[] audio = cachedAudioData;
                             if (audio != null && audio.length > 0) {
+                                if (ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
+                                    synchronizeVideoSyncCursor(audio);
+                                }
                                 int remaining = size;
                                 int destination = offset;
                                 while (remaining > 0) {
@@ -432,6 +445,9 @@ public class MicrophoneHandler {
                         synchronized (MicrophoneHandler.class) {
                             byte[] audio = cachedAudioData;
                             if (audio != null && audio.length >= 2) {
+                                if (ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) {
+                                    synchronizeVideoSyncCursor(audio);
+                                }
                                 for (int i = 0; i < size; i++) {
                                     if (cachedAudioPos + 1 >= audio.length) cachedAudioPos = 0;
                                     buffer[offset + i] = (short) (
@@ -449,6 +465,69 @@ public class MicrophoneHandler {
                 }
             }
         };
+    }
+
+    // Align injected PCM to the active video timeline. The first alignment
+    // handles audio that becomes ready after the call has already started.
+    // Later checks are rate-limited and only correct meaningful drift; they do
+    // not reset the PCM cursor on every 10 ms AudioRecord callback.
+    private static void synchronizeVideoSyncCursor(byte[] audio) {
+        if (audio == null || audio.length < 2) return;
+        long nowNs = System.nanoTime();
+        if (videoSyncPositionInitialized
+                && nowNs - videoSyncLastCheckNs < VIDEO_SYNC_CHECK_INTERVAL_NS) return;
+        videoSyncLastCheckNs = nowNs;
+
+        long videoPositionMs = -1L;
+        try {
+            MediaPlayer[] players = new MediaPlayer[] {
+                    SharedState.c2_player, SharedState.c2_player_1,
+                    SharedState.mMediaPlayer, SharedState.mplayer1
+            };
+            for (MediaPlayer player : players) {
+                if (player != null) {
+                    try {
+                        if (player.isPlaying()) {
+                            videoPositionMs = Math.max(0L, player.getCurrentPosition());
+                            break;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            if (videoPositionMs < 0L) {
+                VideoToFrames decoder = SharedState.c2_hw_decode_obj != null
+                        ? SharedState.c2_hw_decode_obj
+                        : (SharedState.hw_decode_obj != null
+                            ? SharedState.hw_decode_obj : SharedState.c2_hw_decode_obj_1);
+                if (decoder != null && !decoder.isPaused()) {
+                    videoPositionMs = Math.max(0L, decoder.getCurrentPositionMs());
+                }
+            }
+        } catch (Throwable t) {
+            XposedBridge.log("【VCAM】Video clock read failed; keep sequential PCM cursor: " + t);
+            return;
+        }
+        if (videoPositionMs < 0L) return;
+
+        // 16 kHz mono PCM16 = 32 bytes per millisecond.
+        int targetPosition = (int) (((videoPositionMs * 32L) % audio.length) & ~1L);
+        if (!videoSyncPositionInitialized) {
+            cachedAudioPos = targetPosition;
+            videoSyncPositionInitialized = true;
+            XposedBridge.log("【VCAM】Video-sync PCM initial alignment videoMs="
+                    + videoPositionMs + " pcmByte=" + targetPosition);
+            return;
+        }
+
+        int difference = targetPosition - cachedAudioPos;
+        if (difference > audio.length / 2) difference -= audio.length;
+        else if (difference < -audio.length / 2) difference += audio.length;
+        if (Math.abs(difference) >= VIDEO_SYNC_CORRECTION_THRESHOLD_BYTES) {
+            cachedAudioPos = targetPosition;
+            XposedBridge.log("【VCAM】Video-sync PCM drift corrected videoMs="
+                    + videoPositionMs + " driftMs=" + (difference / 32));
+        }
     }
 
     // Schedule decoding off the WebRTC AudioRecord callback thread.
@@ -505,6 +584,8 @@ public class MicrophoneHandler {
                 cachedAudioPath = null;
                 cachedAudioData = null;
                 cachedAudioPos = 0;
+                videoSyncPositionInitialized = false;
+                videoSyncLastCheckNs = 0L;
             }
 
             Thread loader = new Thread(() -> {
