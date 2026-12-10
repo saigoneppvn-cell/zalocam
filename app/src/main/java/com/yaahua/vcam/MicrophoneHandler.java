@@ -471,8 +471,7 @@ public class MicrophoneHandler {
                 return;
             }
             final File source;
-            {
-                String selectedAudio = HookGuards.getConfig().getString(
+            String selectedAudio = HookGuards.getConfig().getString(
                         ConfigManager.KEY_SELECTED_AUDIO, null);
                 File selected = (selectedAudio != null && !selectedAudio.trim().isEmpty())
                         ? new File(ConfigManager.DEFAULT_CONFIG_DIR, selectedAudio)
