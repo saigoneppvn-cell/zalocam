@@ -9,10 +9,12 @@ public final class IpcContract {
     public static final String PATH_CONFIG = "config";
     public static final String PATH_VIDEO = "video";
     public static final String PATH_AUDIO = "audio";
+    public static final String PATH_PCM = "pcm";
 
     public static final Uri URI_CONFIG = Uri.withAppendedPath(CONTENT_URI, PATH_CONFIG);
     public static final Uri URI_VIDEO = Uri.withAppendedPath(CONTENT_URI, PATH_VIDEO);
     public static final Uri URI_AUDIO = Uri.withAppendedPath(CONTENT_URI, PATH_AUDIO);
+    public static final Uri URI_PCM = Uri.withAppendedPath(CONTENT_URI, PATH_PCM);
 
     public static final String ACTION_UPDATE_CONFIG = "com.yaahua.vcam.ACTION_UPDATE_CONFIG";
     public static final String ACTION_REQUEST_CONFIG = "com.yaahua.vcam.ACTION_REQUEST_CONFIG";

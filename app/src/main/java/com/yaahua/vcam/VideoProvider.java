@@ -26,6 +26,18 @@ public class VideoProvider extends ContentProvider {
         }
     }
 
+    private boolean isPcmCallerAllowed() {
+        android.content.Context context = getContext();
+        if (context == null) return false;
+        String[] packages = context.getPackageManager().getPackagesForUid(Binder.getCallingUid());
+        if (packages == null) return false;
+        Set<String> allowed = new HashSet<>(configManager.getTargetPackages());
+        allowed.add(context.getPackageName());
+        allowed.add("com.zing.zalo");
+        for (String pkg : packages) if (allowed.contains(pkg)) return true;
+        return false;
+    }
+
     private boolean isCallerAllowed() {
         return isCallerAllowed(false);
     }
@@ -106,6 +118,8 @@ public class VideoProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
+        if (uri != null && uri.getPathSegments().size() >= 1
+                && IpcContract.PATH_PCM.equals(uri.getPathSegments().get(0))) return "audio/raw";
         return "video/mp4";
     }
 
@@ -120,6 +134,28 @@ public class VideoProvider extends ContentProvider {
 
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
+        if (uri != null && uri.getPathSegments().size() == 2
+                && IpcContract.PATH_PCM.equals(uri.getPathSegments().get(0))) {
+            if (!"r".equals(mode) || !isPcmCallerAllowed()) {
+                throw new FileNotFoundException("PCM access denied");
+            }
+            String name = uri.getPathSegments().get(1);
+            if (name == null || !name.endsWith(".pcm16k")
+                    || name.contains("/") || name.contains("\\") || name.contains("..")) {
+                throw new FileNotFoundException("Invalid PCM cache name");
+            }
+            File pcmDir = new File(ConfigManager.DEFAULT_CONFIG_DIR);
+            File pcmFile = new File(pcmDir, name);
+            try {
+                if (!pcmFile.getCanonicalFile().getParentFile().equals(pcmDir.getCanonicalFile())
+                        || !pcmFile.isFile() || pcmFile.length() <= 0) {
+                    throw new FileNotFoundException("PCM cache unavailable");
+                }
+                return ParcelFileDescriptor.open(pcmFile, ParcelFileDescriptor.MODE_READ_ONLY);
+            } catch (java.io.IOException e) {
+                throw new FileNotFoundException("Cannot open PCM cache: " + e.getMessage());
+            }
+        }
         if (!isCallerAllowed()) throw new FileNotFoundException("Caller not allowed");
         configManager.reload();
 

@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
+import com.yaahua.vcam.PcmAudioDecoder
 
 data class VideoItem(
     val name: String,
@@ -35,7 +37,8 @@ data class MediaUiState(
     val selectedAudioName: String? = null,
     val isLoading: Boolean = false,
     val totalVideoSizeMb: Double = 0.0,
-    val totalVideoDurationSec: Long = 0
+    val totalVideoDurationSec: Long = 0,
+    val audioDecodeStatuses: Map<String, String> = emptyMap()
 )
 
 class MediaViewModel(application: Application) : AndroidViewModel(application) {
@@ -44,6 +47,54 @@ class MediaViewModel(application: Application) : AndroidViewModel(application) {
 
     private val videoDir = File(ConfigManager.DEFAULT_CONFIG_DIR)
     private val configManager = ConfigManager().apply { setContext(application) }
+    private val decodeJobs = ConcurrentHashMap<String, Boolean>()
+
+    private fun pcmCacheFile(video: File): File =
+        File(videoDir, PcmAudioDecoder.getCacheFileName(video))
+
+    private fun updateDecodeStatus(name: String, status: String) {
+        _uiState.update { it.copy(audioDecodeStatuses = it.audioDecodeStatuses + (name to status)) }
+    }
+
+    fun ensureVideoAudioDecoded(video: File) {
+        val cacheFile = pcmCacheFile(video)
+        if (cacheFile.isFile && cacheFile.length() > 0L && cacheFile.length() % 2L == 0L) {
+            updateDecodeStatus(video.name, "READY")
+            return
+        }
+        if (decodeJobs.putIfAbsent(video.absolutePath, true) != null) return
+        updateDecodeStatus(video.name, "DECODING")
+        viewModelScope.launch(Dispatchers.IO) {
+            var temporary: File? = null
+            try {
+                val pcm = PcmAudioDecoder.decodeAudioToPcm16kMono(video.absolutePath)
+                    ?: throw IllegalStateException("Không tìm thấy hoặc không giải mã được track âm thanh")
+                if (pcm.isEmpty() || pcm.size % 2 != 0) {
+                    throw IllegalStateException("Dữ liệu PCM không hợp lệ")
+                }
+                temporary = File(videoDir, cacheFile.name + ".part")
+                FileOutputStream(temporary).use { output ->
+                    output.write(pcm)
+                    output.flush()
+                    output.fd.sync()
+                }
+                if (cacheFile.exists() && !cacheFile.delete()) {
+                    throw java.io.IOException("Không thay thế được PCM cache cũ")
+                }
+                if (!temporary.renameTo(cacheFile)) {
+                    throw java.io.IOException("Không lưu hoàn tất được PCM cache")
+                }
+                temporary = null
+                cacheFile.setReadable(true, false)
+                updateDecodeStatus(video.name, "READY")
+            } catch (error: Throwable) {
+                temporary?.delete()
+                updateDecodeStatus(video.name, "FAILED")
+            } finally {
+                decodeJobs.remove(video.absolutePath)
+            }
+        }
+    }
 
     init {
         if (!videoDir.exists()) videoDir.mkdirs()
@@ -105,9 +156,17 @@ class MediaViewModel(application: Application) : AndroidViewModel(application) {
                     selectedAudioName = selectedAudio,
                     isLoading = false,
                     totalVideoSizeMb = totalSize / 1048576.0,
-                    totalVideoDurationSec = totalDur / 1000
+                    totalVideoDurationSec = totalDur / 1000,
+                    audioDecodeStatuses = videoItems.associate { item ->
+                        val cache = pcmCacheFile(item.file)
+                        item.name to if (cache.isFile && cache.length() > 0L && cache.length() % 2L == 0L)
+                            "READY" else "NOT_DECODED"
+                    }
                 )
             }
+            val selectedName = selectedVideo?.let { if (it.startsWith("/")) File(it).name else it }
+            val selectedItem = videoItems.firstOrNull { it.name == selectedName }
+            if (selectedItem != null) ensureVideoAudioDecoded(selectedItem.file)
         }
     }
 
@@ -124,6 +183,7 @@ class MediaViewModel(application: Application) : AndroidViewModel(application) {
                 val targetPath = File(videoDir, name).absolutePath
                 configManager.setString(ConfigManager.KEY_SELECTED_VIDEO, targetPath)
                 _uiState.update { it.copy(selectedVideoName = name) }
+                _uiState.value.videos.firstOrNull { it.name == name }?.let { ensureVideoAudioDecoded(it.file) }
             }
         }
     }
