@@ -201,6 +201,7 @@ public class VideoToFrames implements Runnable {
     private void decodeFramesToImage(MediaCodec decoder, MediaExtractor extractor, MediaFormat mediaFormat) {
         boolean is_first = false;
         long startWhen = 0;
+        long firstPresentationTimeUs = -1;
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         decoder.configure(mediaFormat, play_surf, null, 0);
         boolean sawInputEOS = false;
@@ -243,6 +244,7 @@ public class VideoToFrames implements Runnable {
                     }
                     if (!is_first) {
                         startWhen = System.currentTimeMillis();
+                        firstPresentationTimeUs = Math.max(0L, info.presentationTimeUs);
                         is_first = true;
                     }
                     if (play_surf == null) {
@@ -262,7 +264,12 @@ public class VideoToFrames implements Runnable {
                         }
                         image.close();
                     }
-                    long sleepTime = info.presentationTimeUs / 1000 - (System.currentTimeMillis() - startWhen);
+                    // Pace frames relative to the first decoded video PTS.
+                    // Using the absolute PTS here adds the first-frame timestamp to every
+                    // subsequent deadline and can make the image stream lag behind audio.
+                    long frameElapsedUs = Math.max(0L, info.presentationTimeUs - firstPresentationTimeUs);
+                    long wallElapsedUs = (System.currentTimeMillis() - startWhen) * 1000L;
+                    long sleepTime = (frameElapsedUs - wallElapsedUs) / 1000L;
                     if (sleepTime > 0) {
                         try {
                             Thread.sleep(sleepTime);
