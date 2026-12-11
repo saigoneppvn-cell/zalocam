@@ -36,6 +36,27 @@ public class MicrophoneHandler {
     private static String audioLoadRequestedKey = null;
     private static long lastPcmImportAttemptMs = 0;
 
+    /**
+     * Align the injected PCM cursor with a newly started video playback session.
+     * This is called only when the camera/video pipeline starts a fresh playback,
+     * not from AudioRecord.startRecording(), which may be re-entered mid-call.
+     */
+    public static void resetPcmCursorForNewVideoSession(String source) {
+        try {
+            String mode = HookGuards.getConfig().getString(
+                    ConfigManager.KEY_MIC_HOOK_MODE, ConfigManager.MIC_MODE_MUTE);
+            if (!ConfigManager.MIC_MODE_VIDEO_SYNC.equals(mode)) return;
+            synchronized (MicrophoneHandler.class) {
+                cachedAudioPos = 0;
+                XposedBridge.log("【VCAM】PCM cursor reset for new video session source="
+                        + source + " pcmReady=" + (cachedAudioData != null && cachedAudioData.length > 0)
+                        + " bytes=" + (cachedAudioData == null ? 0 : cachedAudioData.length));
+            }
+        } catch (Throwable t) {
+            XposedBridge.log("【VCAM】PCM session reset failed safely: " + t);
+        }
+    }
+
     // AudioRecord ByteBuffer overloads may delegate to one another on Android.
     // Process only the outermost read so one WebRTC frame consumes PCM exactly once.
     private static final ThreadLocal<Integer> byteBufferReadDepth = new ThreadLocal<>();
