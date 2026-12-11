@@ -107,6 +107,7 @@ public class Camera1Handler {
                 if (HookGuards.isDisabled()) return;
 
                 SharedState.is_someone_playing = false;
+                MicrophoneHandler.resetPcmCursorForNewVideoSession("Camera1.startPreview");
                 XposedBridge.log("【VCAM】开始预览");
                 SharedState.start_preview_camera = (Camera) param.thisObject;
 

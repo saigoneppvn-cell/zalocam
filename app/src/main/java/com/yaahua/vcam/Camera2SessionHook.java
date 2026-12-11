@@ -249,6 +249,9 @@ public class Camera2SessionHook {
             // 同一视频继续播放 → 不重置位置
             return;
         }
+        // A new Camera2 video playback session starts here. Reset the PCM cursor
+        // at the same boundary as the video decoder, never on each AudioRecord start.
+        MicrophoneHandler.resetPcmCursorForNewVideoSession("Camera2.processCamera2Play");
         // 换视频：保存旧位置，检查新视频是否有存档
         if (oldPath != null && SharedState.c2_hw_decode_obj != null) {
             long oldPos = SharedState.c2_hw_decode_obj.getCurrentPositionMs();
