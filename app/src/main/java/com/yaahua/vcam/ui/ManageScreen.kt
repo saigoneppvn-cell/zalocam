@@ -1,41 +1,48 @@
 @file:OptIn(ExperimentalMaterial3Api::class)
 package com.yaahua.vcam.ui
 
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.PickVisualMediaRequest
-import androidx.compose.foundation.layout.*
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.ImageLoader
 import coil.compose.AsyncImage
+import coil.decode.VideoFrameDecoder
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.request.videoFrameMillis
-import coil.decode.VideoFrameDecoder
 import com.yaahua.vcam.R
+import com.yaahua.vcam.ui.theme.AppleIconBadge
+import com.yaahua.vcam.ui.theme.LiquidSegmentedControl
+import com.yaahua.vcam.ui.theme.LocalAppleColors
+import com.yaahua.vcam.ui.theme.liquidGlassSurface
 import java.io.File
 import java.util.Locale
 
@@ -45,6 +52,8 @@ fun ManageScreen(viewModel: MediaViewModel) {
     var showFabMenu by remember { mutableStateOf(false) }
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
+    val apple = LocalAppleColors.current
+
     val videoImageLoader = remember(context) {
         ImageLoader.Builder(context)
             .components { add(VideoFrameDecoder.Factory()) }
@@ -63,96 +72,56 @@ fun ManageScreen(viewModel: MediaViewModel) {
         if (uris.isNotEmpty()) viewModel.importFiles(uris, true)
     }
 
-    Scaffold(
-        floatingActionButton = {
-            Box {
-                DropdownMenu(
-                    expanded = showFabMenu,
-                    onDismissRequest = { showFabMenu = false }
-                ) {
-                    if (selectedTab == 0) {
-                        DropdownMenuItem(
-                            text = { Text(text = stringResource(R.string.import_to_camera_dir)) },
-                            onClick = {
-                                showFabMenu = false
-                                videoImportLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                            },
-                            leadingIcon = { Icon(Icons.Default.Add, null) }
-                        )
-                    } else {
-                        DropdownMenuItem(
-                            text = { Text(text = stringResource(R.string.import_to_camera_dir)) },
-                            onClick = {
-                                showFabMenu = false
-                                audioLauncher.launch(arrayOf("audio/*"))
-                            },
-                            leadingIcon = { Icon(Icons.Default.Add, null) }
-                        )
-                    }
-                }
-                FloatingActionButton(
-                    onClick = { showFabMenu = true }
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = stringResource(R.string.desc_add_media))
-                }
-            }
-        },
-        bottomBar = {
-            Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
-                val stats = when (selectedTab) {
-                    0 -> String.format(
-                        Locale.getDefault(),
-                        "%d %s | %.1fMB",
-                        uiState.videos.size,
-                        stringResource(R.string.tab_video_manage),
-                        uiState.totalVideoSizeMb
-                    )
-                    else -> String.format(
-                        Locale.getDefault(),
-                        "%d %s",
-                        uiState.audios.size,
-                        stringResource(R.string.tab_audio_manage)
-                    )
-                }
-                Text(
-                    text = stats,
-                    modifier = Modifier.padding(16.dp).fillMaxWidth(),
-                    style = MaterialTheme.typography.labelLarge,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            LiquidSegmentedControl(
+                options = listOf(
+                    stringResource(R.string.tab_video_manage) to Icons.Rounded.VideoLibrary,
+                    stringResource(R.string.tab_audio_manage) to Icons.Rounded.MusicNote
+                ),
+                selectedIndex = selectedTab,
+                onSelect = { selectedTab = it },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+
+            // Stats capsule
+            val stats = when (selectedTab) {
+                0 -> String.format(
+                    Locale.getDefault(),
+                    "%d %s  •  %.1f MB",
+                    uiState.videos.size,
+                    stringResource(R.string.tab_video_manage),
+                    uiState.totalVideoSizeMb
+                )
+                else -> String.format(
+                    Locale.getDefault(),
+                    "%d %s",
+                    uiState.audios.size,
+                    stringResource(R.string.tab_audio_manage)
                 )
             }
-        }
-    ) { innerPadding ->
-        Column(modifier = Modifier.padding(innerPadding)) {
-            TabRow(selectedTabIndex = selectedTab, modifier = Modifier.height(48.dp)) {
-                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(8.dp)) {
-                        Icon(Icons.Default.VideoLibrary, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(text = stringResource(R.string.tab_video_manage), fontSize = 14.sp)
-                    }
-                }
-                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(8.dp)) {
-                        Icon(Icons.Default.MusicNote, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(text = stringResource(R.string.tab_audio_manage), fontSize = 14.sp)
-                    }
-                }
-            }
+            Text(
+                text = stats,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                color = apple.secondaryLabel,
+                textAlign = TextAlign.Center
+            )
 
             if (uiState.isLoading) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+                    CircularProgressIndicator(color = apple.blue, strokeWidth = 2.5.dp)
                 }
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 92.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (selectedTab == 0) {
-                        items(uiState.videos) { video ->
+                        items(uiState.videos, key = { it.file.absolutePath }) { video ->
                             MediaCard(
                                 name = video.name,
                                 sizeMb = video.size / 1048576.0,
@@ -168,13 +137,11 @@ fun ManageScreen(viewModel: MediaViewModel) {
                         }
                         if (uiState.videos.isEmpty()) {
                             item {
-                                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                                    Text(text = stringResource(R.string.status_no_video), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                                EmptyMediaState(text = stringResource(R.string.status_no_video))
                             }
                         }
                     } else {
-                        items(uiState.audios) { audio ->
+                        items(uiState.audios, key = { it.file.absolutePath }) { audio ->
                             MediaCard(
                                 name = audio.name,
                                 sizeMb = audio.size / 1048576.0,
@@ -187,19 +154,89 @@ fun ManageScreen(viewModel: MediaViewModel) {
                         }
                         if (uiState.audios.isEmpty()) {
                             item {
-                                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                                    Text(text = stringResource(R.string.status_no_audio), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                                EmptyMediaState(text = stringResource(R.string.status_no_audio))
                             }
                         }
                     }
                 }
             }
         }
+
+        // Floating Liquid Glass Add Button + Menu
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 20.dp, bottom = 14.dp)
+        ) {
+            DropdownMenu(
+                expanded = showFabMenu,
+                onDismissRequest = { showFabMenu = false },
+                modifier = Modifier.background(if (apple.isDark) Color(0xF02C2C2E) else Color(0xF5FFFFFF))
+            ) {
+                if (selectedTab == 0) {
+                    DropdownMenuItem(
+                        text = { Text(text = stringResource(R.string.import_to_camera_dir), color = apple.label) },
+                        onClick = {
+                            showFabMenu = false
+                            videoImportLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                            )
+                        },
+                        leadingIcon = { Icon(Icons.Rounded.Add, null, tint = apple.blue) }
+                    )
+                } else {
+                    DropdownMenuItem(
+                        text = { Text(text = stringResource(R.string.import_to_camera_dir), color = apple.label) },
+                        onClick = {
+                            showFabMenu = false
+                            audioLauncher.launch(arrayOf("audio/*"))
+                        },
+                        leadingIcon = { Icon(Icons.Rounded.Add, null, tint = apple.blue) }
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .liquidGlassSurface(
+                        shape = CircleShape,
+                        tintColor = apple.blue.copy(alpha = 0.88f),
+                        elevation = 14.dp
+                    )
+                    .clickable { showFabMenu = true },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = stringResource(R.string.desc_add_media),
+                    tint = Color.White,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+        }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EmptyMediaState(text: String) {
+    val apple = LocalAppleColors.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlassSurface(shape = RoundedCornerShape(22.dp), subtle = true, elevation = 4.dp)
+            .padding(32.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = apple.secondaryLabel,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
 @Composable
 private fun MediaCard(
     name: String,
@@ -214,103 +251,144 @@ private fun MediaCard(
     decodeStatus: String = "NOT_DECODED"
 ) {
     val context = LocalContext.current
-    Card(
-        elevation = CardDefaults.cardElevation(if (isSelected) 4.dp else 2.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                             else MaterialTheme.colorScheme.surface
-        ),
-        onClick = onSelect
+    val apple = LocalAppleColors.current
+    val shape = RoundedCornerShape(20.dp)
+    val selectedTint = if (isSelected) {
+        apple.blue.copy(alpha = if (apple.isDark) 0.24f else 0.12f)
+    } else {
+        null
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlassSurface(
+                shape = shape,
+                tintColor = selectedTint,
+                elevation = if (isSelected) 10.dp else 5.dp
+            )
+            .then(
+                if (isSelected) Modifier.border(1.2.dp, apple.blue.copy(alpha = 0.65f), shape)
+                else Modifier
+            )
+            .clickable(onClick = onSelect)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            Modifier.fillMaxWidth().padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (isAudio) {
-                Icon(
-                    Icons.Default.MusicNote,
-                    null,
-                    tint = if (isSelected) MaterialTheme.colorScheme.primary
-                           else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(56.dp)
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(MaterialTheme.shapes.small),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (videoPath != null) {
-                        val request = remember(videoPath) {
-                            ImageRequest.Builder(context)
-                                .data(File(videoPath))
-                                .videoFrameMillis(1000)
-                                .memoryCachePolicy(CachePolicy.ENABLED)
-                                .diskCachePolicy(CachePolicy.ENABLED)
-                                .crossfade(true)
-                                .size(112)
-                                .build()
-                        }
-                        AsyncImage(
-                            model = request,
-                            imageLoader = imageLoader ?: ImageLoader.Builder(context).components { add(VideoFrameDecoder.Factory()) }.build(),
-                            contentDescription = name,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
-                        )
-                    } else {
-                        Icon(
-                            Icons.Default.VideoLibrary,
-                            null,
-                            tint = if (isSelected) MaterialTheme.colorScheme.primary
-                                   else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(32.dp)
-                        )
+        if (isAudio) {
+            AppleIconBadge(
+                icon = Icons.Rounded.MusicNote,
+                containerColor = if (isSelected) apple.blue else apple.pink,
+                size = 54.dp,
+                iconSize = 26.dp,
+                modifier = Modifier.clip(RoundedCornerShape(14.dp))
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(54.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (apple.isDark) Color(0xFF2C2C2E) else Color(0xFFE5E5EA)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (videoPath != null) {
+                    val request = remember(videoPath) {
+                        ImageRequest.Builder(context)
+                            .data(File(videoPath))
+                            .videoFrameMillis(1000)
+                            .memoryCachePolicy(CachePolicy.ENABLED)
+                            .diskCachePolicy(CachePolicy.ENABLED)
+                            .crossfade(true)
+                            .size(112)
+                            .build()
                     }
+                    AsyncImage(
+                        model = request,
+                        imageLoader = imageLoader ?: ImageLoader.Builder(context)
+                            .components { add(VideoFrameDecoder.Factory()) }
+                            .build(),
+                        contentDescription = name,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.VideoLibrary,
+                        contentDescription = null,
+                        tint = if (isSelected) apple.blue else apple.secondaryLabel,
+                        modifier = Modifier.size(28.dp)
+                    )
                 }
             }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(text = name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                        modifier = Modifier.weight(1f, fill = false))
-                    if (!isAudio) {
-                        val statusColor = when (decodeStatus) {
-                            "READY" -> Color(0xFF16A34A)
-                            "DECODING" -> Color(0xFFF59E0B)
-                            "FAILED" -> Color(0xFFDC2626)
-                            else -> Color(0xFFDC2626)
-                        }
-                        Box(Modifier.padding(start = 8.dp).size(9.dp).clip(CircleShape).background(statusColor))
+        }
+
+        Spacer(Modifier.width(12.dp))
+
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = name,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 15.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                    ),
+                    color = apple.label,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (!isAudio) {
+                    val statusColor = when (decodeStatus) {
+                        "READY" -> apple.green
+                        "DECODING" -> apple.orange
+                        "FAILED" -> apple.red
+                        else -> apple.red
                     }
+                    Box(
+                        Modifier
+                            .padding(start = 8.dp)
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(statusColor)
+                    )
                 }
-                Spacer(Modifier.height(4.dp))
-                Row {
-                    Text(text = String.format(Locale.getDefault(), "%.1f MB", sizeMb),
+            }
+            Spacer(Modifier.height(3.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = String.format(Locale.getDefault(), "%.1f MB", sizeMb),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = apple.secondaryLabel
+                )
+                if (durationMs > 0) {
+                    val s = durationMs / 1000
+                    val m = s / 60
+                    Text(
+                        text = " • ${m}:${String.format(Locale.getDefault(), "%02d", s % 60)}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (durationMs > 0) {
-                        val s = durationMs / 1000
-                        val m = s / 60
-                        Text(text = " • ${m}:${String.format("%02d", s % 60)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                        color = apple.secondaryLabel
+                    )
                 }
             }
-            if (isSelected) {
-                Icon(Icons.Default.CheckCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
-                Spacer(Modifier.width(8.dp))
-            }
-            IconButton(onClick = onDelete) {
-                Icon(
-                    Icons.Default.Delete,
-                    null,
-                    tint = MaterialTheme.colorScheme.error
-                )
-            }
+        }
+
+        if (isSelected) {
+            Icon(
+                imageVector = Icons.Rounded.CheckCircle,
+                contentDescription = null,
+                tint = apple.blue,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+        }
+
+        IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
+            Icon(
+                imageVector = Icons.Rounded.DeleteOutline,
+                contentDescription = null,
+                tint = apple.red,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }

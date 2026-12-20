@@ -2,29 +2,35 @@ package com.yaahua.vcam.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MicOff
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.NotificationsOff
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.filled.VolumeOff
-import androidx.compose.material.icons.filled.VolumeUp
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.PauseCircle
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -34,6 +40,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yaahua.vcam.R
+import com.yaahua.vcam.ui.theme.AppleIconBadge
+import com.yaahua.vcam.ui.theme.LocalAppleColors
+import com.yaahua.vcam.ui.theme.liquidGlassSurface
 
 @Composable
 fun HomeScreen(
@@ -46,9 +55,10 @@ fun HomeScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Top
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         StatusCard(
             isXposedActive = mainUiState.isXposedActive,
@@ -63,6 +73,8 @@ fun HomeScreen(
         )
 
         SupportCard()
+
+        Spacer(modifier = Modifier.height(12.dp))
     }
 }
 
@@ -78,132 +90,168 @@ fun StatusCard(
     notificationControlEnabled: Boolean,
     onPermissionRequest: () -> Unit
 ) {
-    val colorScheme = MaterialTheme.colorScheme
-    val (backgroundColor, textColor, statusText, statusIcon) = when {
+    val apple = LocalAppleColors.current
+    val (accentColor, statusText, statusIcon, badgeTint) = when {
         !isXposedActive -> Quadruple(
-            colorScheme.errorContainer,
-            colorScheme.onErrorContainer,
+            apple.red,
             stringResource(R.string.status_module_inactive),
-            Icons.Default.Error
+            Icons.Rounded.Error,
+            apple.red.copy(alpha = if (apple.isDark) 0.16f else 0.10f)
         )
         !hasPermission -> Quadruple(
-            colorScheme.errorContainer,
-            colorScheme.onErrorContainer,
+            apple.orange,
             stringResource(R.string.status_no_permission),
-            Icons.Default.Error
+            Icons.Rounded.Error,
+            apple.orange.copy(alpha = if (apple.isDark) 0.16f else 0.10f)
         )
         isWorking -> Quadruple(
-            colorScheme.primaryContainer,
-            colorScheme.onPrimaryContainer,
+            apple.green,
             stringResource(R.string.status_working),
-            Icons.Default.CheckCircle
+            Icons.Rounded.CheckCircle,
+            apple.green.copy(alpha = if (apple.isDark) 0.15f else 0.08f)
         )
         else -> Quadruple(
-            colorScheme.surfaceVariant,
-            colorScheme.onSurfaceVariant,
+            apple.gray,
             stringResource(R.string.status_paused),
-            Icons.Default.Pause
+            Icons.Rounded.PauseCircle,
+            apple.gray.copy(alpha = if (apple.isDark) 0.18f else 0.10f)
         )
     }
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = backgroundColor),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .wrapContentHeight()
-            .padding(bottom = 16.dp),
-        shape = MaterialTheme.shapes.large
+            .liquidGlassSurface(shape = RoundedCornerShape(26.dp), elevation = 10.dp)
+            .padding(20.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(20.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(CircleShape)
+                    .background(badgeTint),
+                contentAlignment = Alignment.Center
+            ) {
                 Icon(
                     imageVector = statusIcon,
                     contentDescription = null,
-                    tint = textColor,
-                    modifier = Modifier.size(36.dp)
+                    tint = accentColor,
+                    modifier = Modifier.size(30.dp)
                 )
-                Spacer(modifier = Modifier.width(12.dp))
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = statusText,
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                    color = textColor
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            if (!isXposedActive) {
-                Text(
-                    text = stringResource(R.string.status_activate_hint),
-                    fontSize = 14.sp,
-                    color = textColor.copy(alpha = 0.8f)
-                )
-            } else if (!hasPermission) {
-                Button(
-                    onClick = onPermissionRequest,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colorScheme.error,
-                        contentColor = colorScheme.onError
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 21.sp
                     ),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                    color = apple.label
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(badgeTint)
+                        .padding(horizontal = 10.dp, vertical = 3.dp)
                 ) {
-                    Text(stringResource(R.string.status_grant_permission), fontSize = 14.sp)
-                }
-            } else {
-                Divider(
-                    color = textColor.copy(alpha = 0.15f),
-                    modifier = Modifier.padding(bottom = 12.dp)
-                )
-
-                StatusRow(
-                    icon = Icons.Default.Videocam,
-                    label = stringResource(R.string.status_label_play_mode),
-                    value = if (isRandomPlay) stringResource(R.string.status_value_random_play)
-                            else stringResource(R.string.status_value_sequential_play),
-                    valueIcon = if (isRandomPlay) Icons.Default.Shuffle else null,
-                    tint = textColor
-                )
-
-                val micStatusValue = if (!enableMicHook) {
-                    stringResource(R.string.status_value_off)
-                } else {
-                    when (micHookMode) {
-                        "mute" -> stringResource(R.string.status_value_mic_mute)
-                        "replace" -> stringResource(R.string.status_value_mic_replace)
-                        "video_sync" -> stringResource(R.string.status_value_mic_sync)
-                        else -> stringResource(R.string.status_value_off)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(accentColor)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isWorking) stringResource(R.string.status_value_on)
+                            else if (!hasPermission || !isXposedActive) "LSPosed"
+                            else stringResource(R.string.status_paused),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = accentColor
+                        )
                     }
                 }
-                StatusRow(
-                    icon = if (enableMicHook) Icons.Default.Mic else Icons.Default.MicOff,
-                    label = stringResource(R.string.status_label_mic),
-                    value = micStatusValue,
-                    tint = textColor
-                )
+            }
+        }
 
-                StatusRow(
-                    icon = if (playVideoSound) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
-                    label = stringResource(R.string.status_label_video_sound),
-                    value = if (playVideoSound) stringResource(R.string.status_value_on)
-                            else stringResource(R.string.status_value_off),
-                    tint = textColor
-                )
+        Spacer(modifier = Modifier.height(16.dp))
 
-                StatusRow(
-                    icon = if (notificationControlEnabled) Icons.Default.Notifications
-                           else Icons.Default.NotificationsOff,
-                    label = stringResource(R.string.status_label_notification),
-                    value = if (notificationControlEnabled) stringResource(R.string.status_value_on)
-                            else stringResource(R.string.status_value_off),
-                    tint = textColor,
-                    isLast = true
+        if (!isXposedActive) {
+            Text(
+                text = stringResource(R.string.status_activate_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = apple.secondaryLabel
+            )
+        } else if (!hasPermission) {
+            Button(
+                onClick = onPermissionRequest,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = apple.blue,
+                    contentColor = Color.White
+                ),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.status_grant_permission),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
+        } else {
+            HorizontalDivider(color = apple.separator, thickness = 0.5.dp)
+            Spacer(modifier = Modifier.height(10.dp))
+
+            StatusRow(
+                icon = Icons.Rounded.Videocam,
+                iconBg = apple.blue,
+                label = stringResource(R.string.status_label_play_mode),
+                value = if (isRandomPlay) stringResource(R.string.status_value_random_play)
+                else stringResource(R.string.status_value_sequential_play),
+                valueIcon = if (isRandomPlay) Icons.Rounded.Shuffle else null
+            )
+
+            val micStatusValue = if (!enableMicHook) {
+                stringResource(R.string.status_value_off)
+            } else {
+                when (micHookMode) {
+                    "mute" -> stringResource(R.string.status_value_mic_mute)
+                    "replace" -> stringResource(R.string.status_value_mic_replace)
+                    "video_sync" -> stringResource(R.string.status_value_mic_sync)
+                    else -> stringResource(R.string.status_value_off)
+                }
+            }
+            StatusRow(
+                icon = if (enableMicHook) Icons.Rounded.Mic else Icons.Rounded.MicOff,
+                iconBg = if (enableMicHook) apple.pink else apple.gray,
+                label = stringResource(R.string.status_label_mic),
+                value = micStatusValue
+            )
+
+            StatusRow(
+                icon = if (playVideoSound) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                iconBg = if (playVideoSound) apple.orange else apple.gray,
+                label = stringResource(R.string.status_label_video_sound),
+                value = if (playVideoSound) stringResource(R.string.status_value_on)
+                else stringResource(R.string.status_value_off)
+            )
+
+            StatusRow(
+                icon = if (notificationControlEnabled) Icons.Rounded.Notifications
+                else Icons.Rounded.NotificationsOff,
+                iconBg = if (notificationControlEnabled) apple.indigo else apple.gray,
+                label = stringResource(R.string.status_label_notification),
+                value = if (notificationControlEnabled) stringResource(R.string.status_value_on)
+                else stringResource(R.string.status_value_off),
+                isLast = true
+            )
         }
     }
 }
@@ -211,114 +259,116 @@ fun StatusCard(
 @Composable
 private fun StatusRow(
     icon: ImageVector,
+    iconBg: Color,
     label: String,
     value: String,
     valueIcon: ImageVector? = null,
-    tint: Color,
     isLast: Boolean = false
 ) {
+    val apple = LocalAppleColors.current
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 5.dp),
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint.copy(alpha = 0.6f),
-            modifier = Modifier.size(18.dp)
-        )
-        Spacer(modifier = Modifier.width(10.dp))
+        AppleIconBadge(icon = icon, containerColor = iconBg, size = 28.dp, iconSize = 16.dp)
+        Spacer(modifier = Modifier.width(12.dp))
         Text(
             text = label,
-            fontSize = 13.sp,
-            color = tint.copy(alpha = 0.6f),
-            modifier = Modifier.widthIn(min = 60.dp, max = 90.dp)
+            style = MaterialTheme.typography.bodyMedium,
+            color = apple.label,
+            modifier = Modifier.widthIn(min = 60.dp, max = 120.dp)
         )
         Spacer(modifier = Modifier.weight(1f))
         if (valueIcon != null) {
             Icon(
                 imageVector = valueIcon,
                 contentDescription = null,
-                tint = tint.copy(alpha = 0.85f),
+                tint = apple.secondaryLabel,
                 modifier = Modifier.size(14.dp)
             )
             Spacer(modifier = Modifier.width(4.dp))
         }
         Text(
             text = value,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            color =  tint.copy(alpha = 0.85f),
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+            color = apple.secondaryLabel,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 200.dp)
+            modifier = Modifier.widthIn(max = 180.dp)
         )
     }
     if (!isLast) {
-        Divider(color = tint.copy(alpha = 0.06f), modifier = Modifier.padding(start = 28.dp))
+        HorizontalDivider(
+            color = apple.separator,
+            thickness = 0.5.dp,
+            modifier = Modifier.padding(start = 40.dp)
+        )
     }
 }
 
 @Composable
 fun SupportCard() {
     val context = LocalContext.current
+    val apple = LocalAppleColors.current
 
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlassSurface(shape = RoundedCornerShape(24.dp), elevation = 8.dp)
+            .padding(20.dp)
     ) {
-        Column(
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            AppleIconBadge(
+                icon = Icons.Rounded.Favorite,
+                containerColor = apple.pink,
+                size = 28.dp,
+                iconSize = 16.dp
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = stringResource(R.string.support_title),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = apple.label
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        HorizontalDivider(color = apple.separator, thickness = 0.5.dp)
+
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(20.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Yaahua/vcam"))
+                    )
+                }
+                .padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Favorite,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.support_title),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        context.startActivity(
-                            Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Yaahua/vcam"))
-                        )
-                    }
-                    .padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Code,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = stringResource(R.string.support_github),
-                    fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            AppleIconBadge(
+                icon = Icons.Rounded.Code,
+                containerColor = apple.indigo,
+                size = 28.dp,
+                iconSize = 16.dp
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = stringResource(R.string.support_github),
+                style = MaterialTheme.typography.bodyLarge,
+                color = apple.label,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = apple.tertiaryLabel,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }
