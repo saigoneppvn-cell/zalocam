@@ -74,114 +74,99 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ------ Setters ------
 
     fun setModuleDisabled(disabled: Boolean) {
+        _uiState.update { it.copy(isModuleDisabled = disabled) }
         viewModelScope.launch(Dispatchers.IO) {
             configManager.setBoolean(ConfigManager.KEY_DISABLE_MODULE, disabled)
-            _uiState.update { it.copy(isModuleDisabled = disabled) }
         }
     }
-
     fun setPlayVideoSound(enabled: Boolean) {
+        _uiState.update { it.copy(playVideoSound = enabled) }
         viewModelScope.launch(Dispatchers.IO) {
             configManager.setBoolean(ConfigManager.KEY_PLAY_VIDEO_SOUND, enabled)
-            _uiState.update { it.copy(playVideoSound = enabled) }
         }
     }
-
     fun setForcePrivateDir(enabled: Boolean) {
+        _uiState.update { it.copy(forcePrivateDir = enabled) }
         viewModelScope.launch(Dispatchers.IO) {
             configManager.setBoolean(ConfigManager.KEY_FORCE_PRIVATE_DIR, enabled)
-            _uiState.update { it.copy(forcePrivateDir = enabled) }
         }
     }
-
     fun setDisableToast(disabled: Boolean) {
+        _uiState.update { it.copy(disableToast = disabled) }
         viewModelScope.launch(Dispatchers.IO) {
             configManager.setBoolean(ConfigManager.KEY_DISABLE_TOAST, disabled)
-            _uiState.update { it.copy(disableToast = disabled) }
         }
     }
-
     fun setEnableRandomPlay(enabled: Boolean) {
+        _uiState.update { it.copy(enableRandomPlay = enabled) }
         viewModelScope.launch(Dispatchers.IO) {
             configManager.setBoolean(ConfigManager.KEY_ENABLE_RANDOM_PLAY, enabled)
-            _uiState.update { it.copy(enableRandomPlay = enabled) }
         }
     }
-
     fun setEnableMicHook(enabled: Boolean) {
+        _uiState.update { it.copy(enableMicHook = enabled) }
         viewModelScope.launch(Dispatchers.IO) {
             configManager.setBoolean(ConfigManager.KEY_ENABLE_MIC_HOOK, enabled)
-            _uiState.update { it.copy(enableMicHook = enabled) }
         }
     }
-
     fun setMicHookMode(mode: String) {
+        _uiState.update { it.copy(micHookMode = mode) }
         viewModelScope.launch(Dispatchers.IO) {
             configManager.setString(ConfigManager.KEY_MIC_HOOK_MODE, mode)
-            _uiState.update { it.copy(micHookMode = mode) }
         }
     }
-
     fun setEnablePhotoFake(enabled: Boolean) {
+        _uiState.update { it.copy(enablePhotoFake = enabled) }
         viewModelScope.launch(Dispatchers.IO) {
             configManager.setBoolean(ConfigManager.KEY_ENABLE_PHOTO_FAKE, enabled)
-            _uiState.update { it.copy(enablePhotoFake = enabled) }
         }
     }
-
     fun setNotificationControlEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(notificationControlEnabled = enabled) }
         viewModelScope.launch(Dispatchers.IO) {
             configManager.setBoolean(ConfigManager.KEY_NOTIFICATION_CONTROL_ENABLED, enabled)
-            _uiState.update { it.copy(notificationControlEnabled = enabled) }
         }
     }
-
     fun setOverlayControlEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(overlayControlEnabled = enabled) }
         viewModelScope.launch(Dispatchers.IO) {
             configManager.setBoolean(ConfigManager.KEY_OVERLAY_CONTROL_ENABLED, enabled)
-            _uiState.update { it.copy(overlayControlEnabled = enabled) }
         }
     }
-
     fun setMediaSourceType(type: String) {
+        _uiState.update { it.copy(mediaSourceType = type) }
         viewModelScope.launch(Dispatchers.IO) {
             configManager.setString(ConfigManager.KEY_MEDIA_SOURCE_TYPE, type)
-            _uiState.update { it.copy(mediaSourceType = type) }
         }
     }
-
     fun setStreamUrl(url: String) {
+        _uiState.update { it.copy(streamUrl = url) }
         viewModelScope.launch(Dispatchers.IO) {
             configManager.setString(ConfigManager.KEY_STREAM_URL, url)
-            _uiState.update { it.copy(streamUrl = url) }
         }
     }
-
     fun setStreamAutoReconnect(enabled: Boolean) {
+        _uiState.update { it.copy(streamAutoReconnect = enabled) }
         viewModelScope.launch(Dispatchers.IO) {
             configManager.setBoolean(ConfigManager.KEY_STREAM_AUTO_RECONNECT, enabled)
-            _uiState.update { it.copy(streamAutoReconnect = enabled) }
         }
     }
-
     fun setStreamLocalFallback(enabled: Boolean) {
+        _uiState.update { it.copy(streamLocalFallback = enabled) }
         viewModelScope.launch(Dispatchers.IO) {
             configManager.setBoolean(ConfigManager.KEY_STREAM_LOCAL_FALLBACK, enabled)
-            _uiState.update { it.copy(streamLocalFallback = enabled) }
         }
     }
-
     fun setStreamTransportHint(hint: String) {
+        _uiState.update { it.copy(streamTransportHint = hint) }
         viewModelScope.launch(Dispatchers.IO) {
             configManager.setString(ConfigManager.KEY_STREAM_TRANSPORT_HINT, hint)
-            _uiState.update { it.copy(streamTransportHint = hint) }
         }
     }
-
     fun setStreamTimeoutMs(timeout: Long) {
+        _uiState.update { it.copy(streamTimeoutMs = timeout) }
         viewModelScope.launch(Dispatchers.IO) {
             configManager.setLong(ConfigManager.KEY_STREAM_TIMEOUT_MS, timeout)
-            _uiState.update { it.copy(streamTimeoutMs = timeout) }
         }
     }
 }

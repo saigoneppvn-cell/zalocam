@@ -1,6 +1,5 @@
 package com.yaahua.vcam.ui.theme
 
-import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -21,8 +20,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -47,8 +44,6 @@ fun LiquidGlassBackground(
 ) {
     val apple = LocalAppleColors.current
     val baseColor = MaterialTheme.colorScheme.background
-    val useRealBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -57,7 +52,6 @@ fun LiquidGlassBackground(
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (useRealBlur) Modifier.blur(64.dp, BlurredEdgeTreatment.Unbounded) else Modifier)
         ) {
             val w = size.width
             val h = size.height
@@ -118,25 +112,16 @@ fun Modifier.liquidGlassSurface(
         )
     )
 
+    // One compositor-friendly fill; avoid expensive per-card elevation shadows.
     return this
-        .shadow(
-            elevation = elevation,
-            shape = shape,
-            ambientColor = Color.Black.copy(alpha = if (apple.isDark) 0.45f else 0.08f),
-            spotColor = Color.Black.copy(alpha = if (apple.isDark) 0.50f else 0.10f)
-        )
         .clip(shape)
         .background(
-            brush = Brush.verticalGradient(
+            brush = Brush.linearGradient(
                 colors = listOf(
+                    highlightTop,
                     baseFill,
                     baseFill.copy(alpha = (baseFill.alpha * 0.90f).coerceIn(0f, 1f))
-                )
-            )
-        )
-        .background(
-            brush = Brush.linearGradient(
-                colors = listOf(highlightTop, Color.Transparent),
+                ),
                 start = Offset.Zero,
                 end = Offset(0f, 220f)
             )
@@ -203,7 +188,7 @@ fun AppleSwitch(
         targetValue = if (checked) 22.dp else 2.dp,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow
+            stiffness = Spring.StiffnessHigh
         ),
         label = "appleSwitchThumb"
     )
