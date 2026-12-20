@@ -12,10 +12,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,7 +21,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,11 +36,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
-import androidx.navigation.NavGraph.Companion.findStartDestination
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
 import com.yaahua.vcam.ConfigManager
 import com.yaahua.vcam.NotificationService
 import com.yaahua.vcam.R
@@ -94,10 +88,8 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     fun MainApp() {
-        val navController = rememberNavController()
-        val items = listOf(Screen.Home, Screen.Manage, Screen.Settings)
-        val navBackStackEntry by navController.currentBackStackEntryAsState()
-        val currentRoute = navBackStackEntry?.destination?.route
+        val items = remember { listOf(Screen.Home, Screen.Manage, Screen.Settings) }
+        var currentRoute by rememberSaveable { mutableStateOf(Screen.Home.route) }
         val apple = LocalAppleColors.current
 
         LiquidGlassBackground {
@@ -141,38 +133,29 @@ class MainActivity : ComponentActivity() {
                             items = items,
                             currentRoute = currentRoute,
                             onSelect = { screen ->
-                                navController.navigate(screen.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) {
-                                        saveState = true
-                                    }
-                                    launchSingleTop = true
-                                    restoreState = true
+                                if (currentRoute != screen.route) {
+                                    currentRoute = screen.route
                                 }
                             }
                         )
                     }
                 }
             ) { innerPadding ->
-                NavHost(
-                    navController = navController,
-                    startDestination = Screen.Home.route,
-                    modifier = Modifier.padding(innerPadding),
-                    enterTransition = { EnterTransition.None },
-                    exitTransition = { ExitTransition.None },
-                    popEnterTransition = { EnterTransition.None },
-                    popExitTransition = { ExitTransition.None }
+                // Direct switch without NavHost/AnimatedContent:
+                // - Eliminates overlapping translucent screens (ghosting)
+                // - Removes navigation back-stack transition overhead
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
                 ) {
-                    composable(Screen.Home.route) {
-                        HomeScreen(
+                    when (currentRoute) {
+                        Screen.Home.route -> HomeScreen(
                             mainViewModel = mainViewModel,
                             onPermissionRequest = { checkAndRequestPermissions() }
                         )
-                    }
-                    composable(Screen.Manage.route) {
-                        ManageScreen(viewModel = mediaViewModel)
-                    }
-                    composable(Screen.Settings.route) {
-                        SettingsScreen(viewModel = mainViewModel)
+                        Screen.Manage.route -> ManageScreen(viewModel = mediaViewModel)
+                        Screen.Settings.route -> SettingsScreen(viewModel = mainViewModel)
                     }
                 }
             }
@@ -182,7 +165,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun LiquidGlassTabBar(
         items: List<Screen>,
-        currentRoute: String?,
+        currentRoute: String,
         onSelect: (Screen) -> Unit
     ) {
         val apple = LocalAppleColors.current
@@ -192,18 +175,14 @@ class MainActivity : ComponentActivity() {
             modifier = Modifier
                 .fillMaxWidth()
                 .height(64.dp)
-                .liquidGlassSurface(shape = CircleShape, elevation = 16.dp)
+                .liquidGlassSurface(shape = CircleShape, elevation = 0.dp)
                 .padding(5.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             items.forEach { screen ->
                 val selected = currentRoute == screen.route
-                val tint by animateColorAsState(
-                    targetValue = if (selected) apple.blue else apple.secondaryLabel,
-                    animationSpec = tween(180),
-                    label = "tabTint"
-                )
+                val tint = if (selected) apple.blue else apple.secondaryLabel
                 Column(
                     modifier = Modifier
                         .weight(1f)
