@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - ui-liquid-glass-fast-patch
     paths:
       - 'app/**'
       - '*.gradle'
@@ -24,35 +25,6 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Apply uploaded Liquid Glass UI package
-        shell: bash
-        run: |
-          set -euo pipefail
-          ZIP="zalocam-liquid-glass-ui.zip"
-          test -s "$ZIP"
-          unzip -o "$ZIP" -d .
-          for file in \
-            app/src/main/java/com/yaahua/vcam/ui/HomeScreen.kt \
-            app/src/main/java/com/yaahua/vcam/ui/MainActivity.kt \
-            app/src/main/java/com/yaahua/vcam/ui/ManageScreen.kt \
-            app/src/main/java/com/yaahua/vcam/ui/Navigation.kt \
-            app/src/main/java/com/yaahua/vcam/ui/SettingsScreen.kt \
-            app/src/main/java/com/yaahua/vcam/ui/theme/Color.kt \
-            app/src/main/java/com/yaahua/vcam/ui/theme/LiquidGlass.kt \
-            app/src/main/java/com/yaahua/vcam/ui/theme/Theme.kt \
-            app/src/main/java/com/yaahua/vcam/ui/theme/Type.kt; do
-            test -s "$file"
-          done
-          rm "$ZIP"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add app/src/main/java/com/yaahua/vcam/ui
-          git add -u -- "$ZIP"
-          if ! git diff --cached --quiet; then
-            git commit -m "[skip ci] Apply Liquid Glass UI package"
-            git push origin HEAD:main
-          fi
-
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -70,6 +42,16 @@ jobs:
 
       - name: Build debug APK
         run: ./gradlew --no-daemon assembleDebug
+
+      - name: Build signed release APK when signing key is present
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f vcam.keystore ]; then
+            ./gradlew --no-daemon assembleRelease
+          else
+            echo "Release build skipped: vcam.keystore is not present in the repository checkout; preserving the existing signing identity is required." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Publish APK to GitHub Release
         env:
